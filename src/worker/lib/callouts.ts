@@ -4,17 +4,21 @@ import { DEFAULT_GUARDRAIL_SETTINGS } from '@shared/types';
 import { evaluateGuardrail, roundTo } from '@shared/math';
 import {
   cgFetch,
+  type CgPoolsResponse,
+  type CgRwaMarket,
   type CgTradeResource,
   type CgWalletBalancesResponse,
   type CgWalletPnlResponse,
 } from './coingecko';
+import { fetchReferenceQuote } from './reference';
 import {
-  buildCryptoTrendingAndDetail,
-  buildParityMarkets,
   CURATED_SOLANA_RWAS,
+  formatDexName,
+  MINT_TO_RWA_ID,
+  normalizePools,
   parseNum,
 } from './rwaCatalog';
-import { getStaticLogo } from './tokenLogos';
+import { getStaticLogo, sanitizeLogoUrl } from './tokenLogos';
 
 export interface SignedCalloutPayload {
   callerAddress: string;
@@ -146,7 +150,14 @@ export async function verifyCalloutSignature(payload: SignedCalloutPayload): Pro
   }
 }
 
+let memorySignedCallouts: SignedCalloutPayload[] = [];
+
 export async function saveSignedCallout(payload: SignedCalloutPayload): Promise<void> {
+  memorySignedCallouts = [
+    payload,
+    ...memorySignedCallouts.filter((x) => x.signature !== payload.signature),
+  ].slice(0, 25);
+
   const cacheStorage =
     typeof caches !== 'undefined' && 'default' in caches
       ? (caches as unknown as { default: Cache }).default
@@ -160,6 +171,7 @@ export async function saveSignedCallout(payload: SignedCalloutPayload): Promise<
       0,
       25
     );
+    memorySignedCallouts = merged;
     await cacheStorage.put(
       new Request(CALLOUTS_CACHE_KEY),
       new Response(JSON.stringify(merged), {
@@ -177,16 +189,29 @@ async function readStoredSignedCallouts(): Promise<SignedCalloutPayload[]> {
       ? (caches as unknown as { default: Cache }).default
       : null;
 
-  if (!cacheStorage) return [];
-
-  try {
-    const hit = await cacheStorage.match(CALLOUTS_CACHE_KEY);
-    if (!hit) return [];
-    const list = (await hit.json()) as SignedCalloutPayload[];
-    return Array.isArray(list) ? list.slice(0, 25) : [];
-  } catch {
-    return [];
+  let cachedList: SignedCalloutPayload[] = [];
+  if (cacheStorage) {
+    try {
+      const hit = await cacheStorage.match(CALLOUTS_CACHE_KEY);
+      if (hit) {
+        const parsed = (await hit.json()) as SignedCalloutPayload[];
+        if (Array.isArray(parsed)) cachedList = parsed;
+      }
+    } catch {
+      // Fall back to isolate memory store
+    }
   }
+
+  const bySig = new Map<string, SignedCalloutPayload>();
+  for (const item of [...memorySignedCallouts, ...cachedList]) {
+    if (item?.signature && !bySig.has(item.signature)) {
+      bySig.set(item.signature, item);
+    }
+  }
+
+  return Array.from(bySig.values())
+    .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
+    .slice(0, 25);
 }
 
 function shortAddr(addr: string): string {
@@ -194,15 +219,72 @@ function shortAddr(addr: string): string {
   return `${addr.slice(0, 4)}..${addr.slice(-4)}`;
 }
 
+const CALLOUT_RWA_IDS = ['nvidia', 'tesla', 'spdr-s-p-500-etf-trust', 'gold'] as const;
+
 export async function buildCalloutsAndTicker(
   apiKey: string,
   originUrl = ''
 ): Promise<{ callouts: SocialCallout[]; ticker: LiveTickerEvent[] }> {
-  const [rwaMarkets, cryptoMarkets, storedSigned] = await Promise.all([
-    buildParityMarkets(apiKey, 2500),
-    buildCryptoTrendingAndDetail(apiKey, 1000),
+  const [rwaMarketsList, trendingResp, storedSigned] = await Promise.all([
+    cgFetch<CgRwaMarket[]>('/rwas/markets?per_page=25&page=1', {
+      apiKey,
+      ttlSeconds: 30,
+    }).catch((err) => {
+      console.error(
+        JSON.stringify({
+          message: 'callout rwa markets fetch failed',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return [] as CgRwaMarket[];
+    }),
+    cgFetch<CgPoolsResponse>(
+      '/onchain/networks/solana/trending_pools?include=base_token,quote_token,dex',
+      { apiKey, ttlSeconds: 25 }
+    ).catch((err) => {
+      console.error(
+        JSON.stringify({
+          message: 'callout trending pools fetch failed',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return { data: [], included: [] } as CgPoolsResponse;
+    }),
     readStoredSignedCallouts(),
   ]);
+
+  const marketById = new Map(rwaMarketsList.map((m) => [m.id, m]));
+  const calloutRwaEntries = CALLOUT_RWA_IDS.map((id) =>
+    CURATED_SOLANA_RWAS.find((r) => r.id === id)
+  ).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry) && entry.issuers.length > 0);
+
+  // Query only flagship primary issuers (4 pools + 4 ref quotes <= 11 subrequests) to stay well below Workers 50-subrequest limit
+  const rwaPoolResults = await Promise.all(
+    calloutRwaEntries.map(async (entry) => {
+      const primary = entry.issuers[0];
+      const marketRow = marketById.get(entry.id);
+      const fallbackPrice = marketRow?.tokenized_market_data?.current_price ?? 0;
+
+      const [refQuote, poolsResp] = await Promise.all([
+        fetchReferenceQuote(entry.id, fallbackPrice),
+        cgFetch<CgPoolsResponse>(
+          `/onchain/networks/solana/tokens/${primary.mint}/pools?include=base_token,quote_token,dex`,
+          { apiKey, ttlSeconds: 20 }
+        ).catch((err) => {
+          console.error(
+            JSON.stringify({
+              message: 'callout rwa pool fetch failed',
+              mint: primary.mint,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          );
+          return { data: [], included: [] } as CgPoolsResponse;
+        }),
+      ]);
+
+      return { entry, primary, marketRow, refQuote, poolsResp };
+    })
+  );
 
   const poolCandidates: Array<{
     poolAddress: string;
@@ -222,73 +304,140 @@ export async function buildCalloutsAndTicker(
     betterIssuerSpreadBps: number | null;
   }> = [];
 
-  for (const rwa of rwaMarkets.slice(0, 5)) {
-    for (const issuer of rwa.issuers.slice(0, 2)) {
-      if (!issuer.bestPoolAddress) continue;
-      const better = rwa.bestIssuer.mint !== issuer.mint ? rwa.bestIssuer : null;
-      poolCandidates.push({
-        poolAddress: issuer.bestPoolAddress,
-        kind: 'rwa',
-        assetId: rwa.id,
-        mint: issuer.mint,
-        symbol: issuer.symbol,
-        name: rwa.name,
-        logoUrl: issuer.logoUrl ?? rwa.logoUrl,
-        issuerName: issuer.issuerName,
-        livePriceUsd: issuer.priceUsd,
-        referencePriceUsd: rwa.referencePriceUsd,
-        spreadBps: issuer.spreadBps,
-        liquidityUsd: issuer.liquidityUsd,
-        betterIssuerSymbol: better ? better.symbol : null,
-        betterIssuerMint: better ? better.mint : null,
-        betterIssuerSpreadBps: better ? better.spreadBps : null,
-      });
-    }
-  }
+  for (const { entry, primary, marketRow, refQuote, poolsResp } of rwaPoolResults) {
+    const refPrice = refQuote.priceUsd > 0 ? refQuote.priceUsd : marketRow?.tokenized_market_data?.current_price ?? 0;
+    const { pools, tokenLogoByMint } = normalizePools(
+      poolsResp.data ?? [],
+      poolsResp.included,
+      refPrice,
+      2500
+    );
+    const liquidPool = pools.find((p) => p.liquidityUsd >= 5000) ?? pools[0] ?? null;
+    if (!liquidPool) continue;
 
-  for (const cr of cryptoMarkets.slice(0, 4)) {
-    const poolAddr = cr.bestIssuer.bestPoolAddress;
-    if (!poolAddr) continue;
+    const totalLiq = roundTo(
+      pools.reduce((acc, p) => acc + p.liquidityUsd, 0),
+      2
+    );
+    const logoUrl =
+      getStaticLogo(primary.mint, primary.coinId) ??
+      tokenLogoByMint.get(primary.mint) ??
+      sanitizeLogoUrl(marketRow?.image) ??
+      null;
+
     poolCandidates.push({
-      poolAddress: poolAddr,
-      kind: 'crypto',
-      assetId: cr.id,
-      mint: cr.bestIssuer.mint,
-      symbol: cr.symbol,
-      name: cr.name,
-      logoUrl: cr.logoUrl,
-      issuerName: cr.bestIssuer.bestDexName,
-      livePriceUsd: cr.bestIssuer.priceUsd,
-      referencePriceUsd: cr.referencePriceUsd,
-      spreadBps: cr.spreadBps,
-      liquidityUsd: cr.totalSolanaLiquidityUsd,
+      poolAddress: liquidPool.poolAddress,
+      kind: 'rwa',
+      assetId: entry.id,
+      mint: primary.mint,
+      symbol: primary.symbol,
+      name: entry.name,
+      logoUrl,
+      issuerName: primary.issuerName,
+      livePriceUsd: liquidPool.priceUsd,
+      referencePriceUsd: refPrice,
+      spreadBps: liquidPool.spreadBps,
+      liquidityUsd: totalLiq > 0 ? totalLiq : liquidPool.liquidityUsd,
       betterIssuerSymbol: null,
       betterIssuerMint: null,
       betterIssuerSpreadBps: null,
     });
   }
 
-  // Fetch recent live trades across top pools in parallel
+  // Extract up to 3 top non-RWA trending Solana pools without extra token lookup fanout
+  const tokenMeta = new Map<
+    string,
+    { symbol: string; name: string; logoUrl: string | null; coinId: string | null }
+  >();
+  const dexMeta = new Map<string, string>();
+  for (const inc of trendingResp.included ?? []) {
+    if (inc.type === 'token' && inc.attributes?.address) {
+      tokenMeta.set(inc.attributes.address, {
+        symbol: inc.attributes.symbol ?? 'SPL',
+        name: inc.attributes.name ?? 'Solana Token',
+        logoUrl:
+          getStaticLogo(inc.attributes.address, inc.attributes.coingecko_coin_id) ??
+          sanitizeLogoUrl(inc.attributes.image_url),
+        coinId: inc.attributes.coingecko_coin_id ?? null,
+      });
+    }
+    if (inc.type === 'dex' && inc.attributes?.name) {
+      dexMeta.set(inc.id, inc.attributes.name);
+    }
+  }
+
+  const seenCryptoMints = new Set<string>();
+  let cryptoCount = 0;
+  for (const pool of trendingResp.data ?? []) {
+    const mint = pool.relationships?.base_token?.data?.id?.replace('solana_', '') ?? '';
+    if (!mint || seenCryptoMints.has(mint) || MINT_TO_RWA_ID.has(mint)) continue;
+    const priceUsd = parseNum(pool.attributes.base_token_price_usd);
+    const liquidityUsd = parseNum(pool.attributes.reserve_in_usd);
+    if (priceUsd <= 0 || liquidityUsd <= 0) continue;
+
+    seenCryptoMints.add(mint);
+    const meta = tokenMeta.get(mint);
+    const dexId = pool.relationships?.dex?.data?.id ?? 'solana-dex';
+    const dexName = dexMeta.get(dexId) ?? formatDexName(dexId);
+
+    poolCandidates.push({
+      poolAddress: pool.attributes.address,
+      kind: 'crypto',
+      assetId: mint,
+      mint,
+      symbol: meta?.symbol ?? pool.attributes.name.split('/')[0]?.trim() ?? 'TOKEN',
+      name: meta?.name ?? 'Solana Token',
+      logoUrl: getStaticLogo(mint, meta?.coinId) ?? meta?.logoUrl ?? null,
+      issuerName: dexName,
+      livePriceUsd: priceUsd,
+      referencePriceUsd: priceUsd,
+      spreadBps: 0,
+      liquidityUsd: roundTo(liquidityUsd, 2),
+      betterIssuerSymbol: null,
+      betterIssuerMint: null,
+      betterIssuerSpreadBps: null,
+    });
+    cryptoCount += 1;
+    if (cryptoCount >= 3) break;
+  }
+
+  // Fetch recent live trades across selected candidates (<= 7 fetches)
   const tradeBatches = await Promise.all(
-    poolCandidates.slice(0, 8).map(async (cand) => {
+    poolCandidates.map(async (cand) => {
       const resp = await cgFetch<{ data: CgTradeResource[] }>(
         `/onchain/networks/solana/pools/${cand.poolAddress}/trades`,
         { apiKey, ttlSeconds: 15 }
-      ).catch(() => ({ data: [] }));
-      const significant = (resp.data ?? [])
-        .filter((t) => parseNum(t.attributes.volume_in_usd) >= 150)
-        .slice(0, 2);
-      return { cand, trades: significant };
+      ).catch((err) => {
+        console.error(
+          JSON.stringify({
+            message: 'callout pool trades fetch failed',
+            pool: cand.poolAddress,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+        return { data: [] };
+      });
+      const allValid = (resp.data ?? []).filter((t) => parseNum(t.attributes.volume_in_usd) > 0);
+      const bigTrades = allValid.filter((t) => parseNum(t.attributes.volume_in_usd) >= 150);
+      const selectedTrades =
+        bigTrades.length >= 2
+          ? bigTrades
+          : allValid.filter((t) => parseNum(t.attributes.volume_in_usd) >= 25);
+      const finalPoolTrades = selectedTrades.length > 0 ? selectedTrades : allValid;
+      const limit = cand.kind === 'rwa' ? 3 : 2;
+      return { cand, trades: finalPoolTrades.slice(0, limit) };
     })
   );
 
-  // Pick top unique callers to enrich with real CoinGecko Wallet PnL
+  // Pick top 6 unique callers (signed callers first, then highest trade volume) to stay well under Workers 50-subrequest limit
+  const sortedTradeAddresses = tradeBatches
+    .flatMap((b) => b.trades)
+    .sort((a, b) => parseNum(b.attributes.volume_in_usd) - parseNum(a.attributes.volume_in_usd))
+    .map((t) => t.attributes.tx_from_address);
+
   const callerAddresses = Array.from(
-    new Set([
-      ...storedSigned.map((s) => s.callerAddress),
-      ...tradeBatches.flatMap((b) => b.trades.map((t) => t.attributes.tx_from_address)),
-    ])
-  ).slice(0, 12);
+    new Set([...storedSigned.map((s) => s.callerAddress), ...sortedTradeAddresses])
+  ).slice(0, 6);
 
   const pnlByCaller = new Map<string, number>();
   await Promise.all(
@@ -304,29 +453,18 @@ export async function buildCalloutsAndTicker(
     })
   );
 
+  const candidateByMint = new Map(poolCandidates.map((c) => [c.mint, c]));
+  const candidateByAssetId = new Map(poolCandidates.map((c) => [c.assetId, c]));
   const callouts: SocialCallout[] = [];
   const baseOrigin = originUrl.replace(/\/$/, '');
 
   // 1. Add verified signed user callouts first
   for (const s of storedSigned) {
-    const matchedRwa = rwaMarkets.find((r) => r.id === s.assetId || r.issuers.some((i) => i.mint === s.mint));
-    const matchedCrypto = cryptoMarkets.find((c) => c.bestIssuer.mint === s.mint);
-    const livePriceUsd =
-      matchedRwa?.issuers.find((i) => i.mint === s.mint)?.priceUsd ??
-      matchedRwa?.bestIssuer.priceUsd ??
-      matchedCrypto?.bestIssuer.priceUsd ??
-      0;
-    const referencePriceUsd = matchedRwa?.referencePriceUsd ?? matchedCrypto?.referencePriceUsd ?? livePriceUsd;
-    const spreadBps =
-      matchedRwa?.issuers.find((i) => i.mint === s.mint)?.spreadBps ??
-      matchedRwa?.spreadBps ??
-      matchedCrypto?.spreadBps ??
-      0;
-    const liquidityUsd =
-      matchedRwa?.issuers.find((i) => i.mint === s.mint)?.liquidityUsd ??
-      matchedRwa?.totalSolanaLiquidityUsd ??
-      matchedCrypto?.totalSolanaLiquidityUsd ??
-      100000;
+    const matchedCand = candidateByMint.get(s.mint) ?? candidateByAssetId.get(s.assetId) ?? null;
+    const livePriceUsd = matchedCand?.livePriceUsd ?? 0;
+    const referencePriceUsd = matchedCand?.referencePriceUsd ?? livePriceUsd;
+    const spreadBps = matchedCand?.spreadBps ?? 0;
+    const liquidityUsd = matchedCand?.liquidityUsd ?? 100000;
 
     const verdict = evaluateGuardrail({
       direction: s.direction,
@@ -360,12 +498,8 @@ export async function buildCalloutsAndTicker(
       mint: s.mint,
       symbol: s.symbol,
       name: s.name,
-      logoUrl:
-        matchedRwa?.logoUrl ??
-        matchedCrypto?.logoUrl ??
-        getStaticLogo(s.mint) ??
-        null,
-      issuerName: matchedRwa?.issuers.find((i) => i.mint === s.mint)?.issuerName ?? null,
+      logoUrl: matchedCand?.logoUrl ?? getStaticLogo(s.mint) ?? null,
+      issuerName: matchedCand?.issuerName ?? null,
       direction: s.direction,
       tradeSizeUsd: s.verifiedPositionUsd ?? s.tradeSizeUsd,
       maxSpreadBps: s.maxSpreadBps,

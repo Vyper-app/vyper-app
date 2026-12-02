@@ -1,4 +1,28 @@
 const COINGECKO_BASE = 'https://pro-api.coingecko.com/api/v3';
+const CG_MEM_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
+const MAX_CG_MEM_ENTRIES = 200;
+
+function readCgMemCache<T>(key: string): T | null {
+  const hit = CG_MEM_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAt) {
+    CG_MEM_CACHE.delete(key);
+    return null;
+  }
+  return hit.data as T;
+}
+
+function writeCgMemCache(key: string, data: unknown, ttlSeconds: number): void {
+  if (ttlSeconds <= 0) return;
+  if (CG_MEM_CACHE.size >= MAX_CG_MEM_ENTRIES && !CG_MEM_CACHE.has(key)) {
+    const oldestKey = CG_MEM_CACHE.keys().next().value;
+    if (oldestKey !== undefined) CG_MEM_CACHE.delete(oldestKey);
+  }
+  CG_MEM_CACHE.set(key, {
+    expiresAt: Date.now() + ttlSeconds * 1000,
+    data,
+  });
+}
 
 export interface CgFetchOptions {
   ttlSeconds?: number;
@@ -18,11 +42,19 @@ export async function cgFetch<T>(
   path: string,
   { apiKey, ttlSeconds = 20 }: CgFetchOptions
 ): Promise<T> {
-  if (!apiKey) {
+  const cleanKey = apiKey?.trim();
+  if (!cleanKey) {
     throw new CoinGeckoError('Missing COINGECKO_API_KEY secret', 500);
   }
 
   const url = `${COINGECKO_BASE}${path}`;
+  if (ttlSeconds > 0) {
+    const memHit = readCgMemCache<T>(url);
+    if (memHit !== null) {
+      return memHit;
+    }
+  }
+
   const cacheStorage =
     typeof caches !== 'undefined' && 'default' in caches
       ? (caches as unknown as { default: Cache }).default
@@ -32,7 +64,9 @@ export async function cgFetch<T>(
   if (cacheStorage && ttlSeconds > 0) {
     const cached = await cacheStorage.match(cacheKey);
     if (cached) {
-      return (await cached.json()) as T;
+      const data = (await cached.json()) as T;
+      writeCgMemCache(url, data, ttlSeconds);
+      return data;
     }
   }
 
@@ -40,7 +74,7 @@ export async function cgFetch<T>(
   const response = await fetch(url, {
     method: 'GET',
     headers: {
-      'x-cg-pro-api-key': apiKey,
+      'x-cg-pro-api-key': cleanKey,
       Accept: 'application/json',
     },
   });
@@ -60,6 +94,7 @@ export async function cgFetch<T>(
   }
 
   const payload = (await response.json()) as T;
+  writeCgMemCache(url, payload, ttlSeconds);
 
   if (cacheStorage && ttlSeconds > 0) {
     try {

@@ -78,6 +78,21 @@ export function deriveUsEquityMarketHours(nowMs = Date.now()): MarketHoursState 
   return 'closed';
 }
 
+const REF_MEM_CACHE = new Map<string, { expiresAt: number; data: ReferenceQuote }>();
+const MAX_REF_MEM_ENTRIES = 40;
+const REF_TTL_MS = 30_000;
+
+function writeRefMemCache(key: string, quote: ReferenceQuote): void {
+  if (REF_MEM_CACHE.size >= MAX_REF_MEM_ENTRIES && !REF_MEM_CACHE.has(key)) {
+    const oldestKey = REF_MEM_CACHE.keys().next().value;
+    if (oldestKey !== undefined) REF_MEM_CACHE.delete(oldestKey);
+  }
+  REF_MEM_CACHE.set(key, {
+    expiresAt: Date.now() + REF_TTL_MS,
+    data: quote,
+  });
+}
+
 export async function fetchReferenceQuote(
   rwaId: string,
   fallbackPriceUsd: number,
@@ -97,6 +112,14 @@ export async function fetchReferenceQuote(
       nextMarketEventTs: null,
       intradaySeries: [],
     };
+  }
+
+  const memHit = REF_MEM_CACHE.get(rwaId);
+  if (memHit) {
+    if (Date.now() < memHit.expiresAt) {
+      return memHit.data;
+    }
+    REF_MEM_CACHE.delete(rwaId);
   }
 
   const cacheStorage =
@@ -193,7 +216,7 @@ export async function fetchReferenceQuote(
   const regularPrice = meta?.regularMarketPrice;
   if (typeof regularPrice === 'number' && Number.isFinite(regularPrice) && regularPrice > 0) {
     const updatedSec = meta?.regularMarketTime;
-    return {
+    const resolved: ReferenceQuote = {
       priceUsd: regularPrice,
       prevCloseUsd: meta?.chartPreviousClose ?? null,
       source: mapping.kind === 'metal' ? 'COMEX Futures Reference' : `${meta?.fullExchangeName ?? 'US Equity'} Reference`,
@@ -202,6 +225,8 @@ export async function fetchReferenceQuote(
       nextMarketEventTs,
       intradaySeries,
     };
+    writeRefMemCache(rwaId, resolved);
+    return resolved;
   }
 
   return {

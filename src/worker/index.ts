@@ -94,6 +94,7 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'vyper',
+    hasCoinGeckoKey: Boolean(c.env.COINGECKO_API_KEY?.trim()),
     timestamp: new Date().toISOString(),
     demoWallets: DEMO_WALLETS,
   });
