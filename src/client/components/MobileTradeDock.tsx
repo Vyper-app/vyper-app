@@ -4,8 +4,10 @@ import type {
   GuardrailSettings,
   ParityAssetDetail,
   ParityAssetSummary,
+  PayCurrency,
 } from '@shared/types';
-import { fmtBps, fmtPrice, isSpreadHealthy } from '../lib/format';
+import { fmtPrice, fmtPriceCheck } from '../lib/format';
+import type { WalletBalancesState } from '../lib/useWalletBalances';
 import { TokenAvatar } from './BrandMarks';
 import { SwapTab } from './SwapTab';
 
@@ -17,9 +19,13 @@ interface MobileTradeDockProps {
   selectedMint: string;
   clipUsd: number;
   direction: 'buy' | 'sell';
+  payCurrency: PayCurrency;
+  solPriceUsd: number;
+  walletBalances: WalletBalancesState;
   settings: GuardrailSettings;
   onChangeClipUsd: (usd: number) => void;
   onChangeDirection: (dir: 'buy' | 'sell') => void;
+  onChangePayCurrency: (currency: PayCurrency) => void;
   onSelectAsset: (assetId: string, mint: string) => void;
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
@@ -34,9 +40,13 @@ export function MobileTradeDock({
   selectedMint,
   clipUsd,
   direction,
+  payCurrency,
+  solPriceUsd,
+  walletBalances,
   settings,
   onChangeClipUsd,
   onChangeDirection,
+  onChangePayCurrency,
   onSelectAsset,
   onChangeSettings,
   onOpenBlink,
@@ -57,9 +67,8 @@ export function MobileTradeDock({
     0;
   const spreadBps = detail?.asset.spreadBps ?? selectedSummary?.spreadBps ?? 0;
   const isRwa = (detail?.asset.kind ?? selectedSummary?.kind) === 'rwa';
-  const healthy =
-    (!detail || detail.guardrail.status === 'PASS') &&
-    (!isRwa || isSpreadHealthy(spreadBps, settings.maxSpreadBps, direction));
+  const priceCheck = fmtPriceCheck(spreadBps, settings.maxSpreadBps, direction);
+  const healthy = (!detail || detail.guardrail.status === 'PASS') && (!isRwa || priceCheck.healthy);
 
   const blinkPath = `/api/actions/guarded-swap?mint=${encodeURIComponent(
     selectedMint,
@@ -83,12 +92,10 @@ export function MobileTradeDock({
                   {displaySymbol}
                 </span>
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-num shrink-0 ${
-                    healthy ? 'status-pill-pass' : 'status-pill-danger'
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    healthy ? 'bg-[#22C55E]' : 'bg-[#EF4444]'
                   }`}
-                >
-                  {isRwa ? fmtBps(spreadBps) : 'Safe'}
-                </span>
+                />
               </div>
               <div className="text-[11px] font-mono-num text-[#98A2B3]">
                 {spotPrice > 0 ? fmtPrice(spotPrice) : 'Loading'}
@@ -113,7 +120,7 @@ export function MobileTradeDock({
             </button>
             <button
               type="button"
-              aria-label="Open Guarded Blink"
+              aria-label="Share Blink"
               onClick={() => onOpenBlink(blinkPath)}
               className="w-9 h-9 rounded-xl shade-pill flex items-center justify-center text-[#3B82F6] hover:bg-[#1E2533] cursor-pointer"
             >
@@ -123,7 +130,7 @@ export function MobileTradeDock({
         </div>
       )}
 
-      {/* Slide-up Guarded Swap Drawer */}
+      {/* Slide-up Trade Drawer */}
       {drawerOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex items-end justify-center md:justify-end md:p-4 bg-black/70 backdrop-blur-xs">
           <div className="w-full md:w-[390px] max-h-[88dvh] rounded-t-3xl md:rounded-3xl shade-modal flex flex-col overflow-hidden">
@@ -134,10 +141,7 @@ export function MobileTradeDock({
                 className="flex items-center gap-2 text-[13px] font-semibold text-[#F4F6FA] cursor-pointer"
               >
                 <CaretDown size={15} className="text-[#98A2B3]" />
-                <span>Guarded Swap</span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] status-pill-blue">
-                  PARITY
-                </span>
+                <span>Trade {displaySymbol}</span>
               </button>
               <button
                 type="button"
@@ -158,14 +162,18 @@ export function MobileTradeDock({
                 selectedMint={selectedMint}
                 clipUsd={clipUsd}
                 direction={direction}
+                payCurrency={payCurrency}
+                solPriceUsd={solPriceUsd}
+                walletBalances={walletBalances}
                 settings={settings}
                 onChangeClipUsd={onChangeClipUsd}
                 onChangeDirection={onChangeDirection}
+                onChangePayCurrency={onChangePayCurrency}
                 onSelectAsset={onSelectAsset}
                 onChangeSettings={onChangeSettings}
                 onOpenBlink={onOpenBlink}
                 onOpenMobileParity={() => setDrawerOpen(false)}
-                mobileButtonLabel="View Parity Chart"
+                mobileButtonLabel="View Chart"
                 onSwapSuccess={onSwapSuccess}
               />
             </div>

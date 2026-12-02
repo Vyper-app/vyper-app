@@ -3,6 +3,7 @@ import {
   DEFAULT_GUARDRAIL_SETTINGS,
   type GuardrailSettings,
   type ParityAssetSummary,
+  type PayCurrency,
   type QuoteResponse,
 } from '@shared/types';
 import {
@@ -20,6 +21,7 @@ import {
 import {
   buildJupiterSwapTransaction,
   fetchJupiterQuote,
+  SOL_MINT,
   USDC_MINT,
 } from './lib/jupiter';
 import {
@@ -35,7 +37,9 @@ import {
   buildParityMarkets,
   buildRwaDetail,
   CURATED_SOLANA_RWAS,
+  fetchPoolOhlcv,
   MINT_TO_RWA_ID,
+  normalizeChartTimeframe,
   parseNum,
 } from './lib/rwaCatalog';
 import { fetchWalletAudit, fetchWalletPortfolio } from './lib/walletAudit';
@@ -77,7 +81,21 @@ function parseGuardrailSettings(c: { req: { query: (k: string) => string | undef
   };
 }
 
-const app = new Hono<{ Bindings: Env }>();
+type WorkerBindings = Env & {
+  JUPITER_API_KEY?: string;
+  VYPER_CALLOUTS?: KVNamespace;
+};
+
+async function fetchSolPriceUsd(apiKey: string): Promise<number> {
+  const res = await cgFetch<{ solana?: { usd?: number } }>(
+    '/simple/price?ids=solana&vs_currencies=usd',
+    { apiKey, ttlSeconds: 30 }
+  ).catch(() => null);
+  const price = res?.solana?.usd;
+  return typeof price === 'number' && Number.isFinite(price) && price > 0 ? price : 150;
+}
+
+const app = new Hono<{ Bindings: WorkerBindings }>();
 
 app.onError((err, c) => {
   console.error(
@@ -95,9 +113,31 @@ app.get('/api/health', (c) => {
     ok: true,
     service: 'vyper',
     hasCoinGeckoKey: Boolean(c.env.COINGECKO_API_KEY?.trim()),
+    hasPersistentStorage: Boolean(c.env.VYPER_CALLOUTS),
     timestamp: new Date().toISOString(),
     demoWallets: DEMO_WALLETS,
   });
+});
+
+app.get('/api/sol-price', async (c) => {
+  const priceUsd = await fetchSolPriceUsd(c.env.COINGECKO_API_KEY);
+  return c.json({
+    priceUsd: roundTo(priceUsd, 4),
+    updatedAt: new Date().toISOString(),
+  });
+});
+
+app.get('/api/chart/:poolAddress', async (c) => {
+  const poolAddress = c.req.param('poolAddress');
+  const timeframe = normalizeChartTimeframe(c.req.query('timeframe'));
+  const refPrice = parseNum(c.req.query('refPrice'));
+  const ohlcv = await fetchPoolOhlcv({
+    apiKey: c.env.COINGECKO_API_KEY,
+    poolAddress,
+    timeframe,
+    refPriceUsd: refPrice > 0 ? refPrice : undefined,
+  });
+  return c.json({ poolAddress, timeframe, ohlcv });
 });
 
 app.get('/api/parity/markets', async (c) => {
@@ -116,6 +156,7 @@ app.get('/api/parity/asset/:idOrMint', async (c) => {
   const idOrMint = c.req.param('idOrMint');
   const mint = c.req.query('mint');
   const clipUsd = Math.max(50, Number(c.req.query('clipUsd') ?? 1000));
+  const timeframe = normalizeChartTimeframe(c.req.query('timeframe'));
   const settings = parseGuardrailSettings(c);
 
   const isKnownRwaId = CURATED_SOLANA_RWAS.some((r) => r.id === idOrMint);
@@ -129,12 +170,14 @@ app.get('/api/parity/asset/:idOrMint', async (c) => {
           selectedMint: mint ?? (isKnownRwaMint ? idOrMint : undefined),
           clipUsd,
           settings,
+          timeframe,
         })
       : await buildCryptoAssetDetail({
           apiKey: c.env.COINGECKO_API_KEY,
           mint: mint ?? idOrMint,
           clipUsd,
           settings,
+          timeframe,
         });
 
   if (!detail) {
@@ -145,6 +188,7 @@ app.get('/api/parity/asset/:idOrMint', async (c) => {
       selectedMint: mint,
       clipUsd,
       settings,
+      timeframe,
     });
     if (!dynamicRwa) {
       return c.json({ error: 'Asset not found on Solana' }, 404);
@@ -277,24 +321,37 @@ app.get('/api/quote', async (c) => {
 
   const assetId = c.req.query('assetId') ?? mint;
   const direction = (c.req.query('direction') === 'sell' ? 'sell' : 'buy') as 'buy' | 'sell';
-  const amountUsd = Math.max(10, Number(c.req.query('amountUsd') ?? 1000));
+  const requestedPayCurrency: PayCurrency =
+    c.req.query('payCurrency') === 'SOL' ? 'SOL' : 'USDC';
+  const resolvedPayCurrency: PayCurrency =
+    mint === SOL_MINT ? 'USDC' : requestedPayCurrency;
+
+  const rawPayAmountUi = Number(c.req.query('payAmountUi'));
+  const hasPayAmountUi = Number.isFinite(rawPayAmountUi) && rawPayAmountUi > 0;
+  const rawAmountUsd = Number(c.req.query('amountUsd') ?? 1000);
+  const requestedUsd = Number.isFinite(rawAmountUsd) && rawAmountUsd > 0 ? rawAmountUsd : 1000;
   const settings = parseGuardrailSettings(c);
 
   const isRwa = MINT_TO_RWA_ID.has(mint) || CURATED_SOLANA_RWAS.some((r) => r.id === assetId);
-  const detail = isRwa
-    ? await buildRwaDetail({
-        apiKey: c.env.COINGECKO_API_KEY,
-        idOrMint: MINT_TO_RWA_ID.get(mint)?.rwaId ?? assetId,
-        selectedMint: mint,
-        clipUsd: amountUsd,
-        settings,
-      })
-    : await buildCryptoAssetDetail({
-        apiKey: c.env.COINGECKO_API_KEY,
-        mint,
-        clipUsd: amountUsd,
-        settings,
-      });
+  const [detail, solPriceUsd] = await Promise.all([
+    isRwa
+      ? buildRwaDetail({
+          apiKey: c.env.COINGECKO_API_KEY,
+          idOrMint: MINT_TO_RWA_ID.get(mint)?.rwaId ?? assetId,
+          selectedMint: mint,
+          clipUsd: Math.max(10, requestedUsd),
+          settings,
+        })
+      : buildCryptoAssetDetail({
+          apiKey: c.env.COINGECKO_API_KEY,
+          mint,
+          clipUsd: Math.max(10, requestedUsd),
+          settings,
+        }),
+    resolvedPayCurrency === 'SOL'
+      ? fetchSolPriceUsd(c.env.COINGECKO_API_KEY)
+      : Promise.resolve(0),
+  ]);
 
   if (!detail) return c.json({ error: 'Unable to load asset pools' }, 404);
 
@@ -307,13 +364,44 @@ app.get('/api/quote', async (c) => {
   const activeIssuer = detail.asset.issuers.find((i) => i.mint === mint) ?? detail.asset.bestIssuer;
   const poolPriceUsd = activeIssuer.priceUsd > 0 ? activeIssuer.priceUsd : 1;
 
-  const inputMint = direction === 'buy' ? USDC_MINT : mint;
-  const outputMint = direction === 'buy' ? mint : USDC_MINT;
-  const inAmountUi = direction === 'buy' ? amountUsd : amountUsd / poolPriceUsd;
-  const inDecimals = direction === 'buy' ? 6 : tokenDecimals;
+  const settlementMint = resolvedPayCurrency === 'SOL' ? SOL_MINT : USDC_MINT;
+  const settlementDecimals = resolvedPayCurrency === 'SOL' ? 9 : 6;
+  const effectiveSolPriceUsd = resolvedPayCurrency === 'SOL' ? solPriceUsd : undefined;
+
+  let amountUsd = requestedUsd;
+  let inAmountUi: number;
+  if (direction === 'buy') {
+    if (hasPayAmountUi) {
+      inAmountUi = rawPayAmountUi;
+      amountUsd =
+        resolvedPayCurrency === 'SOL'
+          ? rawPayAmountUi * solPriceUsd
+          : rawPayAmountUi;
+    } else {
+      amountUsd = Math.max(1, requestedUsd);
+      inAmountUi =
+        resolvedPayCurrency === 'SOL'
+          ? amountUsd / Math.max(1, solPriceUsd)
+          : amountUsd;
+    }
+  } else {
+    if (hasPayAmountUi) {
+      inAmountUi = rawPayAmountUi;
+      amountUsd = rawPayAmountUi * poolPriceUsd;
+    } else {
+      amountUsd = Math.max(1, requestedUsd);
+      inAmountUi = amountUsd / poolPriceUsd;
+    }
+  }
+  amountUsd = Math.max(0.5, amountUsd);
+
+  const inputMint = direction === 'buy' ? settlementMint : mint;
+  const outputMint = direction === 'buy' ? mint : settlementMint;
+  const inDecimals = direction === 'buy' ? settlementDecimals : tokenDecimals;
+  const outDecimals = direction === 'buy' ? tokenDecimals : settlementDecimals;
   const inAmountRaw = String(Math.max(1, Math.round(inAmountUi * 10 ** inDecimals)));
 
-  const jupApiKey = (c.env as Env & { JUPITER_API_KEY?: string }).JUPITER_API_KEY;
+  const jupApiKey = c.env.JUPITER_API_KEY;
   const jup = await fetchJupiterQuote({
     inputMint,
     outputMint,
@@ -322,25 +410,33 @@ app.get('/api/quote', async (c) => {
     apiKey: jupApiKey,
   });
 
-  const outDecimals = direction === 'buy' ? tokenDecimals : 6;
   const outAmountUi = jup
     ? Number(jup.outAmount) / 10 ** outDecimals
     : direction === 'buy'
       ? amountUsd / poolPriceUsd
-      : amountUsd;
+      : resolvedPayCurrency === 'SOL'
+        ? amountUsd / Math.max(1, solPriceUsd)
+        : amountUsd;
 
   const impactBps = jup
     ? roundTo(Math.abs(parseNum(jup.priceImpactPct)) * 10000, 1)
     : activeIssuer.estimatedImpactBps;
   const feeBps = detail.selectedPool?.feeBps ?? 25;
 
+  const outUsd =
+    direction === 'buy'
+      ? outAmountUi * poolPriceUsd
+      : resolvedPayCurrency === 'SOL'
+        ? outAmountUi * solPriceUsd
+        : outAmountUi;
+
   const effectivePriceUsd =
     direction === 'buy'
       ? outAmountUi > 0
-        ? inAmountUi / outAmountUi
+        ? amountUsd / outAmountUi
         : poolPriceUsd
       : inAmountUi > 0
-        ? outAmountUi / inAmountUi
+        ? outUsd / inAmountUi
         : poolPriceUsd;
 
   const refPrice =
@@ -381,11 +477,14 @@ app.get('/api/quote', async (c) => {
   const payload: QuoteResponse = {
     inputMint,
     outputMint,
+    payCurrency: resolvedPayCurrency,
+    solPriceUsd: effectiveSolPriceUsd ? roundTo(effectiveSolPriceUsd, 4) : undefined,
     inAmountRaw,
     outAmountRaw: jup ? jup.outAmount : String(Math.round(outAmountUi * 10 ** outDecimals)),
     inAmountUi: roundTo(inAmountUi, 6),
     outAmountUi: roundTo(outAmountUi, 6),
-    clipUsd: amountUsd,
+    outUsd: roundTo(outUsd, 2),
+    clipUsd: roundTo(amountUsd, 2),
     priceImpactBps: impactBps,
     routeLabel: jup ? jup.routeLabels.join(' + ') : activeIssuer.bestDexName ?? 'Pool Model',
     routeSource: jup ? 'jupiter' : 'pool_model',
@@ -477,9 +576,24 @@ app.post('/api/rpc', async (c) => {
     }
   }
 
-  const configuredRpc = c.env.SOLANA_RPC_URL?.trim() || 'https://api.mainnet-beta.solana.com';
+  const configuredRpc = c.env.SOLANA_RPC_URL?.trim();
+  const isDefaultPublicMainnet =
+    !configuredRpc || configuredRpc === 'https://api.mainnet-beta.solana.com';
   const rpcCandidates = Array.from(
-    new Set([configuredRpc, 'https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'])
+    new Set(
+      isDefaultPublicMainnet
+        ? [
+            'https://solana-rpc.publicnode.com',
+            'https://solana.drpc.org',
+            'https://api.mainnet-beta.solana.com',
+          ]
+        : [
+            configuredRpc,
+            'https://solana-rpc.publicnode.com',
+            'https://solana.drpc.org',
+            'https://api.mainnet-beta.solana.com',
+          ]
+    )
   );
 
   let lastStatus = 502;
@@ -541,7 +655,11 @@ app.get('/api/wallet/:address/audit', async (c) => {
 
 app.get('/api/callouts', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const data = await buildCalloutsAndTicker(c.env.COINGECKO_API_KEY, origin);
+  const data = await buildCalloutsAndTicker(
+    c.env.COINGECKO_API_KEY,
+    origin,
+    c.env.VYPER_CALLOUTS
+  );
   return c.json({ ...data, updatedAt: new Date().toISOString() });
 });
 
@@ -565,23 +683,34 @@ app.post('/api/callouts', async (c) => {
     return c.json({ error: proof.reason }, 403);
   }
 
-  await saveSignedCallout({
-    ...body,
-    tradeSizeUsd: proof.verifiedUsd,
-    verifiedProof: proof.proof,
-    verifiedPositionUsd: proof.verifiedUsd,
-    txHash: proof.txHash,
-    note: body.note.slice(0, 100).trim(),
-  });
+  await saveSignedCallout(
+    {
+      ...body,
+      tradeSizeUsd: proof.verifiedUsd,
+      verifiedProof: proof.proof,
+      verifiedPositionUsd: proof.verifiedUsd,
+      txHash: proof.txHash,
+      note: body.note.slice(0, 100).trim(),
+    },
+    c.env.VYPER_CALLOUTS
+  );
 
   const origin = new URL(c.req.url).origin;
-  const data = await buildCalloutsAndTicker(c.env.COINGECKO_API_KEY, origin);
+  const data = await buildCalloutsAndTicker(
+    c.env.COINGECKO_API_KEY,
+    origin,
+    c.env.VYPER_CALLOUTS
+  );
   return c.json({ ok: true, ...data });
 });
 
 app.get('/api/ticker', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const data = await buildCalloutsAndTicker(c.env.COINGECKO_API_KEY, origin);
+  const data = await buildCalloutsAndTicker(
+    c.env.COINGECKO_API_KEY,
+    origin,
+    c.env.VYPER_CALLOUTS
+  );
   return c.json({ ticker: data.ticker, updatedAt: new Date().toISOString() });
 });
 

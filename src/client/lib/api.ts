@@ -1,8 +1,11 @@
 import type {
+  ChartTimeframe,
   GuardrailSettings,
   LiveTickerEvent,
+  OhlcvPoint,
   ParityAssetDetail,
   ParityAssetSummary,
+  PayCurrency,
   QuoteResponse,
   SocialCallout,
   WalletAuditResponse,
@@ -55,6 +58,7 @@ export async function fetchAssetDetail(params: {
   mint?: string;
   clipUsd: number;
   settings: GuardrailSettings;
+  timeframe?: ChartTimeframe;
 }): Promise<ParityAssetDetail> {
   const qs = new URLSearchParams({
     clipUsd: String(params.clipUsd),
@@ -65,9 +69,28 @@ export async function fetchAssetDetail(params: {
     blockStale: String(params.settings.blockStale),
   });
   if (params.mint) qs.set('mint', params.mint);
+  if (params.timeframe) qs.set('timeframe', params.timeframe);
   return apiGet<ParityAssetDetail>(
     `/api/parity/asset/${encodeURIComponent(params.idOrMint)}?${qs.toString()}`
   );
+}
+
+export async function fetchPoolChart(
+  poolAddress: string,
+  timeframe: ChartTimeframe,
+  refPrice?: number
+): Promise<OhlcvPoint[]> {
+  const qs = new URLSearchParams({ timeframe });
+  if (refPrice && refPrice > 0) qs.set('refPrice', String(refPrice));
+  const data = await apiGet<{ ohlcv: OhlcvPoint[] }>(
+    `/api/chart/${encodeURIComponent(poolAddress)}?${qs.toString()}`
+  );
+  return data.ohlcv;
+}
+
+export async function fetchSolPrice(): Promise<number> {
+  const data = await apiGet<{ priceUsd: number }>('/api/sol-price');
+  return data.priceUsd > 0 ? data.priceUsd : 150;
 }
 
 export async function fetchSwapQuote(params: {
@@ -76,6 +99,8 @@ export async function fetchSwapQuote(params: {
   direction: 'buy' | 'sell';
   amountUsd: number;
   settings: GuardrailSettings;
+  payCurrency?: PayCurrency;
+  payAmountUi?: number;
 }): Promise<QuoteResponse> {
   const qs = new URLSearchParams({
     mint: params.mint,
@@ -88,6 +113,10 @@ export async function fetchSwapQuote(params: {
     minLiquidityUsd: String(params.settings.minLiquidityUsd),
     blockStale: String(params.settings.blockStale),
   });
+  if (params.payCurrency) qs.set('payCurrency', params.payCurrency);
+  if (params.payAmountUi && params.payAmountUi > 0) {
+    qs.set('payAmountUi', String(params.payAmountUi));
+  }
   return apiGet<QuoteResponse>(`/api/quote?${qs.toString()}`);
 }
 

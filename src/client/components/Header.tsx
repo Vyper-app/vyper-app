@@ -10,7 +10,13 @@ import {
 import { useWallet } from '@solana/wallet-adapter-react';
 import type { LiveTickerEvent } from '@shared/types';
 import { DEMO_WALLETS, type DemoWalletOption } from '../lib/api';
-import { fmtBps, fmtCompactUsd, fmtUsd, isSpreadHealthy, shortAddr } from '../lib/format';
+import {
+  fmtCompactUsd,
+  fmtSpreadPct,
+  fmtUsd,
+  isSpreadHealthy,
+  shortAddr,
+} from '../lib/format';
 import { TokenAvatar, VyperLogo } from './BrandMarks';
 import { useWalletUi } from './WalletProviderShell';
 
@@ -119,7 +125,13 @@ export function Header({
                         isPass ? 'status-pill-pass' : 'status-pill-danger'
                       }`}
                     >
-                      {ev.kind === 'rwa' ? `Parity ${fmtBps(ev.spreadBps)}` : isPass ? 'Safe' : 'Risk'}
+                      {ev.kind === 'rwa'
+                        ? isPass
+                          ? 'Fair'
+                          : fmtSpreadPct(ev.spreadBps)
+                        : isPass
+                          ? 'Live'
+                          : 'Caution'}
                     </span>
                   </button>
                 );
@@ -128,7 +140,7 @@ export function Header({
           ) : (
             <div className="flex items-center gap-2 px-3 py-0.5 text-[11px] text-[#636E80]">
               <Pulse size={12} />
-              <span>Syncing Solana onchain tape</span>
+              <span>Loading live trades</span>
             </div>
           )}
         </div>

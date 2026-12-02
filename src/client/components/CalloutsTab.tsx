@@ -7,14 +7,20 @@ import {
   ShieldCheck,
   ShieldWarning,
   Signature,
+  UserCheck,
+  UserPlus,
 } from '@phosphor-icons/react';
 import type { SocialCallout } from '@shared/types';
-import { fmtBps, fmtCompactUsd, fmtTimeAgo, isSpreadHealthy } from '../lib/format';
+import { fmtCompactUsd, fmtPriceCheck, fmtTimeAgo } from '../lib/format';
 import { TokenAvatar } from './BrandMarks';
 
 interface CalloutsTabProps {
   callouts: SocialCallout[];
   loading: boolean;
+  followedTraders: string[];
+  isFollowing: (address: string) => boolean;
+  onToggleFollow: (address: string) => void;
+  onInspectTrader: (address: string, label: string) => void;
   onGuardedCopy: (callout: SocialCallout) => void;
   onInspectAsset: (callout: SocialCallout) => void;
   onOpenPostModal: () => void;
@@ -24,14 +30,19 @@ interface CalloutsTabProps {
 export function CalloutsTab({
   callouts,
   loading,
+  followedTraders,
+  isFollowing,
+  onToggleFollow,
+  onInspectTrader,
   onGuardedCopy,
   onInspectAsset,
   onOpenPostModal,
   onOpenBlink,
 }: CalloutsTabProps) {
-  const [filter, setFilter] = useState<'all' | 'rwa' | 'crypto' | 'signed'>('all');
+  const [filter, setFilter] = useState<'all' | 'following' | 'rwa' | 'crypto' | 'signed'>('all');
 
   const visible = callouts.filter((c) => {
+    if (filter === 'following') return isFollowing(c.callerAddress);
     if (filter === 'rwa') return c.kind === 'rwa';
     if (filter === 'crypto') return c.kind === 'crypto';
     if (filter === 'signed') return c.source === 'signed';
@@ -46,7 +57,8 @@ export function CalloutsTab({
           {(
             [
               ['all', 'All'],
-              ['rwa', 'RWA'],
+              ['following', followedTraders.length > 0 ? `Following (${followedTraders.length})` : 'Following'],
+              ['rwa', 'Stocks'],
               ['crypto', 'Crypto'],
               ['signed', 'Signed'],
             ] as const
@@ -86,14 +98,21 @@ export function CalloutsTab({
       ) : visible.length === 0 ? (
         <div className="p-8 text-center space-y-1.5 hairline-b">
           <Broadcast size={22} className="mx-auto text-[#636E80]" />
-          <div className="text-[12px] font-medium text-[#D0D7E2]">No callouts in this view</div>
+          <div className="text-[12px] font-medium text-[#D0D7E2]">
+            {filter === 'following' ? 'Not following any callers yet' : 'No callouts in this view'}
+          </div>
+          {filter === 'following' && (
+            <div className="text-[11px] text-[#636E80]">
+              Tap the follow icon on any trader to track their callouts
+            </div>
+          )}
         </div>
       ) : (
         <div>
           {visible.map((c) => {
-            const isPass =
-              c.guardStatus === 'PASS' &&
-              (c.kind !== 'rwa' || isSpreadHealthy(c.spreadBps, c.maxSpreadBps, c.direction));
+            const check = fmtPriceCheck(c.spreadBps, c.maxSpreadBps, c.direction);
+            const isPass = c.guardStatus === 'PASS' && (c.kind !== 'rwa' || check.healthy);
+            const followed = isFollowing(c.callerAddress);
             const copyTargetSymbol = c.betterIssuerSymbol ?? c.symbol;
 
             return (
@@ -105,18 +124,29 @@ export function CalloutsTab({
                 {/* Caller Row */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    {c.source === 'signed' ? (
-                      <Signature size={13} weight="duotone" className="text-[#3B82F6] shrink-0" />
-                    ) : (
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isPass ? 'bg-[#22C55E]' : 'bg-[#EF4444]'
-                        }`}
-                      />
-                    )}
-                    <span className="text-[11px] font-mono-num font-medium text-[#D0D7E2]">
-                      {c.callerShort}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspectTrader(c.callerAddress, `Trader ${c.callerShort}`);
+                      }}
+                      title="View trader profile"
+                      className="flex items-center gap-1.5 min-w-0 hover:text-[#3B82F6] transition-colors cursor-pointer"
+                    >
+                      {c.source === 'signed' ? (
+                        <Signature size={13} weight="duotone" className="text-[#3B82F6] shrink-0" />
+                      ) : (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            isPass ? 'bg-[#22C55E]' : 'bg-[#EF4444]'
+                          }`}
+                        />
+                      )}
+                      <span className="text-[11px] font-mono-num font-medium text-[#D0D7E2] hover:text-[#3B82F6]">
+                        {c.callerShort}
+                      </span>
+                    </button>
+
                     {c.callerRealizedPnlUsd !== null && (
                       <span
                         className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-semibold ${
@@ -126,6 +156,23 @@ export function CalloutsTab({
                         PnL {fmtCompactUsd(c.callerRealizedPnlUsd)}
                       </span>
                     )}
+
+                    <button
+                      type="button"
+                      aria-label={followed ? `Unfollow ${c.callerShort}` : `Follow ${c.callerShort}`}
+                      title={followed ? 'Following' : 'Follow trader'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFollow(c.callerAddress);
+                      }}
+                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                        followed
+                          ? 'text-[#3B82F6] bg-[#3B82F6]/15'
+                          : 'text-[#636E80] hover:text-[#F4F6FA] hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      {followed ? <UserCheck size={11} weight="bold" /> : <UserPlus size={11} />}
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -138,12 +185,12 @@ export function CalloutsTab({
                         className="px-1.5 py-0.5 rounded-md bg-[#121721] text-[10px] text-[#98A2B3] hover:text-[#3B82F6] inline-flex items-center gap-1"
                         title="Verify transaction on Solscan"
                       >
-                        <span>Onchain Tx</span>
+                        <span>Tx</span>
                         <ArrowSquareOut size={10} />
                       </a>
                     ) : c.source === 'signed' ? (
                       <span className="px-1.5 py-0.5 rounded-md status-pill-blue text-[10px] font-medium">
-                        {c.verifiedProof === 'verified_trade' ? 'Verified Trade' : 'Verified Holder'}
+                        {c.verifiedProof === 'verified_trade' ? 'Verified Trade' : 'Holder'}
                       </span>
                     ) : null}
 
@@ -153,7 +200,7 @@ export function CalloutsTab({
                   </div>
                 </div>
 
-                {/* Token + PARITY Badge */}
+                {/* Token + Price Check Badge */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <TokenAvatar src={c.logoUrl} symbol={c.symbol} size={30} />
@@ -185,7 +232,7 @@ export function CalloutsTab({
                       <ShieldWarning size={12} weight="bold" />
                     )}
                     <span>
-                      {c.kind === 'rwa' ? fmtBps(c.spreadBps) : c.guardReasonLabel}
+                      {c.kind === 'rwa' ? check.label : isPass ? 'Live' : 'Caution'}
                     </span>
                   </span>
                 </div>
@@ -205,15 +252,15 @@ export function CalloutsTab({
                     }`}
                   >
                     {isPass
-                      ? `Guarded Copy ${c.symbol}`
+                      ? `Copy ${c.direction === 'buy' ? 'Buy' : 'Sell'} ${c.symbol}`
                       : c.betterIssuerMint
-                        ? `Best Route ${copyTargetSymbol}`
-                        : `Review and Trade`}
+                        ? `Use Best Price ${copyTargetSymbol}`
+                        : 'Review Trade'}
                   </button>
 
                   <button
                     type="button"
-                    title="Open Blink"
+                    title="Share Blink"
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenBlink(c.blinkUrl);

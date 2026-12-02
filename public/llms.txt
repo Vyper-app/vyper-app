@@ -1,16 +1,17 @@
 # Vyper
 
-> Vyper is a Guarded Solana Execution Workstation, Post-Trade Execution Forensics engine, and Onchain-Verified Social Callout platform powered by CoinGecko Pro API + PARITY (`https://github.com/Vyper-app/vyper-app`). Built with React 19, Vite 6, Tailwind CSS v4, and a Hono API running on Cloudflare Workers (`@cloudflare/vite-plugin`, Worker name `vyper`). Root `llms.txt` is mirrored at `public/llms.txt` so live deployments serve `GET /llms.txt` directly as static text.
+> Vyper is a consumer-friendly Solana trading app for tokenized stocks, ETFs, gold, and onchain assets with quiet automatic price protection and onchain-verified live callouts powered by CoinGecko Pro API (`https://github.com/Vyper-app/vyper-app`). Built with React 19, Vite 6, Tailwind CSS v4, and a Hono API running on Cloudflare Workers (`@cloudflare/vite-plugin`, Worker name `vyper`). Root `llms.txt` is mirrored at `public/llms.txt` so live deployments serve `GET /llms.txt` directly as static text.
 
 ## Quick Orientation for AI Agents
 
-- **App Purpose**: Solve three Solana execution problems in one workstation:
-  1. **Cross-Issuer RWA Parity & Liquidity Guardrails (`Explore` & `Parity Terminal`)**: Compare tokenized US equities, ETFs, and commodities (`xStocks`, `Backpack`, `Ondo`, `Tether Gold`, `Paxos`, `Matrixdock`) against institutional equity/commodity reference prices (`Yahoo Finance` + `Pyth Hermes` market hours) and Solana DEX depth (`Raydium`, `Meteora`, `Orca`, `PumpSwap`, `Jupiter`).
-  2. **Post-Trade Execution Audit (`Wallet` & `Execution Audit`)**: Inspect any Solana wallet's holdings and recent swaps, benchmarking actual fills against historical CoinGecko 1-minute pool OHLCV candles to measure hidden slippage tax (`$` and `bps`), execution grades (`A`–`F`), and anomalous/likely sandwiched trades.
-  3. **Onchain-Verified Social Callouts & Solana Actions / Blinks (`Live Callouts`)**: Combine real onchain Solana pool trades (`Onchain Tx` Solscan links) with Ed25519 wallet-signed trader theses validated server-side against CoinGecko Solana wallet balances and swaps (`>= $10`), plus shareable Solana Actions/Blinks (`GET/POST /api/actions/guarded-swap`).
+- **App Purpose**: Consumer-first Solana execution experience backed by hidden deterministic price protection and real-time analytics:
+  1. **Markets (`Explore`)**: Screener (`Grid`, `Compact Grid`, `Table`) across tokenized US equities, ETFs, gold (`xStocks`, `Backpack`, `Ondo`, `Tether Gold`, `Paxos`, `Matrixdock`), and trending Solana tokens with a `localStorage`-persisted `Watchlist` filter (`vyper_watchlist_v1`).
+  2. **Trade & Multi-Timeframe Chart (`Trade`)**: Interactive `15m`, `1H`, `4H`, and `1D` OHLCV candlestick + volume chart (`Candles` / `Line`), invisible best-price auto-routing for multi-issuer tokenized stocks, `USDC` or `SOL` payments/settlement, real wallet balance quick-fill (`25%` / `50%` / `Max` via `/api/rpc`), and quiet price-protection checks before Phantom/Solflare signing.
+  3. **Wallet & Trader Profiles (`Wallet`)**: Displays `Holdings` and a clean swap `Activity` feed (`Good Price` / `High Slippage`, Solscan links) plus 1-click `Follow` / `Following` (`vyper_followed_traders_v1`) when viewing any caller's profile.
+  4. **Onchain-Verified Social Callouts & Solana Blinks (`Live Callouts`)**: Live whale swaps + Ed25519 wallet-signed trader callouts validated server-side against CoinGecko Solana balances and trades (`>= $10`), with a `Following` filter, `Copy Buy`/`Copy Sell`, and Solana Actions/Blinks (`GET/POST /api/actions/guarded-swap`).
 - **Two Code Runtimes**:
-  - **Worker (`src/worker/`, `tsconfig.worker.json`)**: Runs on Cloudflare Workers (`nodejs_compat`), handles all `/api/*` and `/actions.json` routes, calls CoinGecko Pro API, Jupiter Swap API, Yahoo Finance, and Pyth Hermes, and persists signed callouts in `caches.default`.
-  - **Client (`src/client/`, `tsconfig.client.json`)**: Single-page React 19 app served via Cloudflare Workers static assets (`not_found_handling: "single-page-application"`). Uses Solana wallet adapter (`Phantom`, `Solflare`) and talks to the Worker via relative `/api/*` endpoints.
+  - **Worker (`src/worker/`, `tsconfig.worker.json`)**: Runs on Cloudflare Workers (`nodejs_compat`), handles `/api/*` and `/actions.json`, calls CoinGecko Pro API, Jupiter Swap API, Yahoo Finance, and Pyth Hermes, and persists signed callouts in optional `VYPER_CALLOUTS` KV (with `caches.default` + isolate memory fallback).
+  - **Client (`src/client/`, `tsconfig.client.json`)**: Single-page React 19 app served via Cloudflare Workers static assets (`not_found_handling: "single-page-application"`). Uses Solana wallet adapter (`Phantom`, `Solflare`, Wallet Standard) and relative `/api/*` endpoints.
 - **Shared Pure Domain Layer (`src/shared/`)**: Zero DOM/Worker-only dependencies. Imported by both Client (`@shared/*`) and Worker (`@shared/*`). Holds all shared TypeScript DTOs (`src/shared/types.ts`) and deterministic financial formulas tested by Vitest (`src/shared/math.ts`, `src/shared/math.test.ts`).
 
 ---
@@ -36,8 +37,8 @@
 
 ### Shared Domain & Math (`src/shared/`)
 - `src/shared/types.ts`:
-  - Core enums/unions: `AssetKind` (`'rwa' | 'crypto'`), `RwaCategory` (`'stock' | 'etf' | 'commodity'`), `MarketHoursState` (`'open' | 'after_hours' | 'closed' | 'unknown'`), `GuardrailStatus` (`'PASS' | 'BLOCKED'`), `AuditGrade` (`'A' | 'B' | 'C' | 'D' | 'F'`).
-  - Market & Terminal DTOs: `ParitySpread`, `MathFormulaStep`, `SolanaPoolQuote`, `ParityIssuerQuote`, `ParityAssetSummary`, `OhlcvPoint`, `LiquidityCliffPoint`, `SecurityMetrics`, `GuardrailSettings`, `GuardrailReason`, `GuardrailVerdict`, `ParityAssetDetail`, `QuoteResponse`.
+  - Core enums/unions: `AssetKind` (`'rwa' | 'crypto'`), `RwaCategory` (`'stock' | 'etf' | 'commodity'`), `MarketHoursState` (`'open' | 'after_hours' | 'closed' | 'unknown'`), `GuardrailStatus` (`'PASS' | 'BLOCKED'`), `AuditGrade` (`'A' | 'B' | 'C' | 'D' | 'F'`), `ChartTimeframe` (`'15m' | '1H' | '4H' | '1D'`), `PayCurrency` (`'USDC' | 'SOL'`).
+  - Market & Terminal DTOs: `ParitySpread`, `MathFormulaStep`, `SolanaPoolQuote`, `ParityIssuerQuote`, `ParityAssetSummary`, `OhlcvPoint`, `LiquidityCliffPoint`, `SecurityMetrics`, `GuardrailSettings`, `GuardrailReason`, `GuardrailVerdict`, `ParityAssetDetail`, `QuoteResponse` (with optional `payCurrency`, `solPriceUsd`, `outUsd`).
   - Wallet & Audit DTOs: `WalletHolding`, `WalletPortfolioResponse`, `AuditedSwap`, `DexBreakdownRow`, `WalletAuditResponse`.
   - Social Callout DTOs: `SocialCallout` (`verifiedProof?: 'onchain_tx' | 'verified_holding' | 'verified_trade'`, `verifiedPositionUsd?: number | null`), `LiveTickerEvent`.
   - Defaults: `DEFAULT_GUARDRAIL_SETTINGS` (`maxSpreadBps: 50`, `maxImpactBps: 50`, `maxTop10Pct: 75`, `minLiquidityUsd: 25000`, `blockStale: true`).
@@ -48,33 +49,33 @@
 - `src/worker/index.ts`: Hono app entry point defining `DEMO_WALLETS` (`Hasda78TSaT9bjiPxDBvP4GpohFpP3TDTaJEcCYK5kyN`, `GSkHkY5Jx6L8vu1R2ZGqjnCeTEDEKp5XoWbDvjpisWsW`, `AC8Nzj5NsStKNjLGoSEhpKK7ifhbpVBoCexAURYuxp6u`), `parseGuardrailSettings`, JSON error handler, all `/api/*` endpoints, and mounting `actionsRouter`.
 - `src/worker/routes/actions.ts`: Solana Actions / Blinks spec v2.1.3 router (`X-Action-Version: 2.1.3`, `X-Blockchain-Ids: solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`, CORS `*`) serving `/actions.json` and `GET`/`POST /api/actions/guarded-swap`.
 - `src/worker/lib/coingecko.ts`: `cgFetch(path, { apiKey, ttlSeconds })` calling `https://pro-api.coingecko.com/api/v3` with trimmed `x-cg-pro-api-key`, a bounded isolate-level resolved-JSON TTL cache (max 200 entries) plus Cloudflare Cache API (`caches.default`) read/write caching, and typed CoinGecko response interfaces (`CgRwaMarket`, `CgRwaDetail`, `CgPoolResource`, `CgTokenInfoResponse`, `CgTopHoldersResponse`, `CgOhlcvResponse`, `CgTradeResource`, `CgWalletBalancesResponse`, `CgWalletPnlResponse`).
-- `src/worker/lib/rwaCatalog.ts`: Curated RWA issuer mappings (`CURATED_SOLANA_RWAS`, `MINT_TO_RWA_ID`), `formatDexName`, `normalizePools`, `buildParityMarkets` (top 8 curated RWAs), `buildRwaDetail` (with dynamic `/rwas/{id}?tokens=true` fallback), `buildCryptoTrendingAndDetail` (up to 12 trending non-RWA Solana tokens), and `buildCryptoAssetDetail` (global `/simple/price` benchmark + deepest pool reference).
+- `src/worker/lib/rwaCatalog.ts`: Curated RWA issuer mappings (`CURATED_SOLANA_RWAS`, `MINT_TO_RWA_ID`), `formatDexName`, `normalizePools`, `normalizeChartTimeframe`, `fetchPoolOhlcv` (`15m`, `1H`, `4H`, `1D`), `buildParityMarkets` (top 8 curated RWAs), `buildRwaDetail` (with dynamic `/rwas/{id}?tokens=true` fallback), `buildCryptoTrendingAndDetail` (up to 12 trending non-RWA Solana tokens), and `buildCryptoAssetDetail` (global `/simple/price` benchmark + deepest pool reference).
 - `src/worker/lib/reference.ts`: `deriveUsEquityMarketHours` (`America/New_York`) and `fetchReferenceQuote` (parallel Yahoo Finance 15m/5d chart + Pyth Hermes `Equity.US.*` market hours with bounded 30s isolate resolved-JSON cache + `caches.default`, returning `intradaySeries`, `prevCloseUsd`, `marketHoursState`, `nextMarketEventTs`).
 - `src/worker/lib/jupiter.ts`: `USDC_MINT`, `SOL_MINT`, `fetchJupiterQuote` (`api.jup.ag/swap/v1/quote` primary -> `lite-api.jup.ag/swap/v1/quote` -> `api.jup.ag/swap/v2/order` with optional `x-api-key` from `JUPITER_API_KEY`), and `buildJupiterSwapTransaction` (`api.jup.ag/swap/v1/swap` primary -> `lite-api.jup.ag/swap/v1/swap` with `wrapAndUnwrapSol: true`, `dynamicComputeUnitLimit: true`, `prioritizationFeeLamports: 'auto'`).
 - `src/worker/lib/walletAudit.ts`: `fetchWalletPortfolio` (top 32 holdings `>= $0.01`, RWA parity spread, liquidation drag) and `fetchWalletAudit` (up to 28 recent swaps matched against 1-minute pool OHLCV candles from up to 8 pools within `<= 180s` delta).
-- `src/worker/lib/callouts.ts`: `verifyCalloutOnchainProof`, `buildCanonicalCalloutMessage`, `verifyCalloutSignature` (Web Crypto `Ed25519`), `saveSignedCallout` (dual isolate memory + `caches.default` under `https://vyper.internal/signed-callouts`, max 25 items, `86400s` TTL), and `buildCalloutsAndTicker` (subrequest-budgeted ~26-fetch pipeline across 4 flagship RWAs + top 3 non-RWA trending pools, signed callouts + recent pool swaps, enriched with top 6 callers' CoinGecko realized PnL to stay well below Cloudflare Free Plan's 50-subrequest limit).
+- `src/worker/lib/callouts.ts`: `verifyCalloutOnchainProof`, `buildCanonicalCalloutMessage`, `verifyCalloutSignature` (Web Crypto `Ed25519`), `saveSignedCallout` (persists up to 50 items to optional `VYPER_CALLOUTS` Cloudflare KV `signed-callouts:v1`, mirrored to `caches.default` + isolate memory), and `buildCalloutsAndTicker` (subrequest-budgeted ~26-fetch pipeline across 4 flagship RWAs + top 3 non-RWA trending pools, signed callouts + recent pool swaps, enriched with top 6 callers' CoinGecko realized PnL to stay well below Cloudflare Free Plan's 50-subrequest limit).
 - `src/worker/lib/tokenLogos.ts` & `src/worker/lib/staticLogos.ts`: 3-tier logo lookup (`STATIC_LOGO_BY_MINT` / `STATIC_LOGO_BY_COIN_ID` -> CoinGecko `/onchain/networks/solana/tokens/multi/{mints}` `86400s` -> `/coins/markets` `86400s` -> Jupiter `lite-api.jup.ag/tokens/v2/search` `1200ms` timeout `86400s`), with `sanitizeLogoUrl` rejecting missing placeholders.
 
 ### Frontend Workstation (`src/client/`)
 - `src/client/main.tsx` & `src/client/polyfills.ts`: Loads `Buffer` global polyfill from `buffer`, imports `index.css`, renders `<App />`.
 - `src/client/App.tsx`: `WalletProviderShell` + `VyperWorkspace` state orchestrator:
-  - Navigation views (`WorkspaceView`): `'explore' | 'terminal' | 'wallet' | 'audit' | 'feed'`. Defaults to `'terminal'` on desktop (`>= 768px`) and `'explore'` on mobile (`< 768px`).
-  - Polls `fetchCalloutsAndTicker()` every `30000ms` and binds `Cmd/Ctrl+K` to open `CommandPaletteModal`.
+  - Navigation views (`WorkspaceView`): `'explore' | 'terminal' | 'wallet' | 'feed'`. Defaults to `'terminal'` on desktop (`>= 768px`) and `'explore'` on mobile (`< 768px`).
+  - Auto-routes RWA buys to `bestIssuer.mint` unless manually overridden, polls `fetchCalloutsAndTicker()` + `fetchSolPrice()` every `30000ms`, and binds `Cmd/Ctrl+K` to `CommandPaletteModal`.
 - `src/client/index.css`: Tailwind CSS v4 + CSS custom properties (`--vy-*`), `.hairline-{r,l,b,t}`, `.col-sidebar-*`, `.flat-row*`, `.surface-tile`, tonal `.shade-*` utilities, `.status-pill-*`, and `.ticker-track` marquee keyframes.
-- `src/client/lib/api.ts`: Typed client fetchers (`fetchParityMarkets`, `fetchTrendingCrypto`, `searchAssets`, `fetchAssetDetail`, `fetchSwapQuote`, `buildSwapTx`, `fetchWalletPortfolio`, `fetchWalletAudit`, `fetchCalloutsAndTicker`, `postSignedCallout`) + `DEMO_WALLETS`.
-- `src/client/lib/format.ts`: `fmtUsd`, `fmtPrice`, `fmtCompactUsd`, `fmtBps`, `fmtPct`, `shortAddr`, `fmtTimeAgo`, `fmtTokenAmount`, `isSpreadHealthy` (directional parity check: buys penalize premium, sells penalize discount).
+- `src/client/lib/api.ts`: Typed client fetchers (`fetchParityMarkets`, `fetchTrendingCrypto`, `searchAssets`, `fetchAssetDetail`, `fetchPoolChart`, `fetchSolPrice`, `fetchSwapQuote`, `buildSwapTx`, `fetchWalletPortfolio`, `fetchWalletAudit`, `fetchCalloutsAndTicker`, `postSignedCallout`) + `DEMO_WALLETS`.
+- `src/client/lib/useWatchlist.ts`, `src/client/lib/useFollowedTraders.ts`, `src/client/lib/useWalletBalances.ts`: Client hooks for `localStorage`-persisted Watchlist & Trader Following plus live connected Solana RPC SOL / USDC / active SPL token balance fetching.
+- `src/client/lib/format.ts`: `fmtUsd`, `fmtPrice`, `fmtCompactUsd`, `fmtBps`, `fmtSpreadPct`, `fmtPriceCheck`, `fmtPct`, `shortAddr`, `fmtTimeAgo`, `fmtTokenAmount`, `isSpreadHealthy`.
 - **Views (`src/client/views/`)**:
-  - `ExploreView.tsx`: Multi-mode market screener (`Grid`, `Compact Grid`, `Table` modes), category filters (`all`, `stock`, `etf`, `commodity`, `crypto`), sorting (`liquidity`, `parity`, `volume`), and summary stats.
-  - `TerminalView.tsx`: Displays asset header, `PriceChart` (`1H Onchain OHLCV vs Reference Oracle` / `1H Solana Pool OHLCV`), issuer parity comparison, liquidity cliff curve, token security metrics, and `MathAuditDrawer`.
-  - `WalletView.tsx`: Renders connected/inspected wallet summary and `TokensTab` holdings table with direct terminal inspection and quick-sell routing.
-  - `AuditView.tsx`: Renders wallet forensic summary, `ActivityTab` trade-by-trade table with 1m candle bounds, DEX drag breakdown, grade distribution, and `MathAuditDrawer`.
+  - `ExploreView.tsx`: Consumer `Markets` screener (`Grid`, `Compact Grid`, `Table`), `Watchlist` + category filters (`All`, `Watchlist`, `Stocks`, `ETFs`, `Gold`, `Crypto`), sorting (`Liquidity`, `Volume`, `24h Move`), and star toggles.
+  - `TerminalView.tsx`: Clean `Trade` view showing asset header (`displaySymbol`, Watchlist star, `Fair Price` / `Price Warning`), `PriceChart` (`15m`, `1H`, `4H`, `1D` timeframes + `Candles`/`Line`), concise 4-stat Market Overview, and optional collapsible wrapper selector for multi-issuer stocks.
+  - `WalletView.tsx`: Displays connected/inspected wallet summary, `Follow`/`Following` toggle for trader profiles, `Holdings` (`TokensTab`), and clean `Activity` swap history (`Good Price` / `High Slippage`, Solscan links).
 - **Components (`src/client/components/`)**:
-  - Layout chrome: `Header.tsx` (live scrolling ticker + wallet selector/connect + `Cmd+K` search), `LeftSidebar.tsx` (`Explore`, `Parity Terminal`, `Wallet`, `Execution Audit`, collapsible desktop rail + `Live Callouts` toggle), `FeedSidebar.tsx` (collapsible xl sidebar with 48px reopen button + `CalloutsTab`), `RightSidebar.tsx` (collapsible lg+ swap ticket on `terminal` wrapping `SwapTab`), `FooterBar.tsx` (desktop asset count + shortcut bar), `MobileBottomNav.tsx` (mobile nav outside `terminal`), `MobileTradeDock.tsx` (mobile slide-up trade bar wrapping `SwapTab` on `terminal`).
-  - `PriceChart.tsx`: Responsive SVG chart using `ResizeObserver` supporting `'candles' | 'line'` mode (defaults to `'candles'`), custom `CandleIcon`, `#22C55E`/`#EF4444` candlesticks with wicks, bottom `volumeUsd` histogram (`0.18 * height`), right-side price axis ticks, dashed `#98A2B3` Reference Oracle overlay, `#3B82F6` line + gradient area mode, interactive pointer crosshair, and `O / H / L / C` readout.
-  - `SwapTab.tsx`: Debounced (`220ms`) Jupiter + guardrail quote preview, issuer selector/search (`250ms` debounce), editable `GuardrailSettings`, best-issuer route recommendation when `BLOCKED`, explicit `cautionAccepted` override flow, and Phantom/Solflare `VersionedTransaction` signing (`sendTransaction`).
-  - `CalloutsTab.tsx`: Streams verified signed callouts + onchain whale swaps, displays realized PnL, `Verified Holder` / `Verified Trade` badges, clickable `Onchain Tx` Solscan links, 1-click **Guarded Copy**, and **Blink** share button.
-  - `PostCalloutModal.tsx`: Wallet-signed callout composer (`useWallet` `signMessage`). Automatically runs `fetchWalletPortfolio(publicKey)` to display `Onchain Position Verified` / `Onchain Proof Guard` status. Client `Clip Size USD` input was intentionally removed so callers cannot spoof trade size.
-  - `BlinkModal.tsx`, `CommandPaletteModal.tsx`, `MathAuditDrawer.tsx`, `BrandMarks.tsx`, `WalletConnectModal.tsx`, `WalletProviderShell.tsx` (same-origin `/api/rpc` proxy, `autoConnect={true}`, Wallet Standard + Phantom + Solflare).
+  - Layout chrome: `Header.tsx` (clean scrolling trade ticker + wallet selector/connect + `Cmd+K` search), `LeftSidebar.tsx` (`Explore`, `Trade`, `Wallet`, collapsible desktop rail + `Live Callouts` toggle), `FeedSidebar.tsx` (collapsible xl sidebar + `CalloutsTab`), `RightSidebar.tsx` (collapsible lg+ `Trade` ticket on `terminal` wrapping `SwapTab`), `FooterBar.tsx` (clean Solana market count + `Quick Find ⌘K`), `MobileBottomNav.tsx` (`Feed`, `Explore`, `Trade`, `Wallet`, `Search`), `MobileTradeDock.tsx` (mobile Buy/Sell dock + drawer wrapping `SwapTab`).
+  - `PriceChart.tsx`: Responsive SVG chart (`ResizeObserver`) supporting `'15m' | '1H' | '4H' | '1D'` timeframes, `'candles' | 'line'` mode, `#22C55E`/`#EF4444` candlesticks, `volumeUsd` histogram, dashed `#98A2B3` Market price overlay on RWAs, crosshair, and `O / H / L / C` readout.
+  - `SwapTab.tsx`: Buy/Sell card supporting **USDC** and **SOL** pay/settlement currencies (locked to `USDC` when trading native SOL), real connected wallet balances + `25%`/`50%`/`Max` quick-fill (reserving `0.01 SOL` on native `Max`), clean `Rate` + `Best price` pill, compact tolerance selector (`0.5%`, `1%`, `2%`), caution override UX when needed, and Phantom/Solflare `VersionedTransaction` execution.
+  - `CalloutsTab.tsx`: Streams verified signed callouts + onchain whale swaps with `All`/`Following`/`Stocks`/`Crypto`/`Signed` filters, clickable trader profiles + inline `Follow` toggles, PnL pills, Solscan `Tx` links, `Copy Buy`/`Copy Sell`, and **Blink** share button.
+  - `PostCalloutModal.tsx`: Wallet-signed callout composer (`useWallet` `signMessage`) with verified balance check and `%` tolerance selector (`0.5%`, `1%`, `2%`).
+  - `BlinkModal.tsx`, `CommandPaletteModal.tsx`, `BrandMarks.tsx`, `WalletConnectModal.tsx`, `WalletProviderShell.tsx`.
 
 ---
 
@@ -84,17 +85,21 @@ All Worker routes are defined in `src/worker/index.ts` unless noted (`src/worker
 
 ### Core Workstation Endpoints
 - `GET /api/health`
-  - Returns `{ ok: true, service: "vyper", hasCoinGeckoKey, timestamp, demoWallets }`.
+  - Returns `{ ok: true, service: "vyper", hasCoinGeckoKey, hasPersistentStorage, timestamp, demoWallets }`.
+- `GET /api/sol-price`
+  - Returns cached Solana USD price `{ priceUsd, updatedAt }`.
+- `GET /api/chart/:poolAddress?timeframe=15m|1H|4H|1D&refPrice=`
+  - Fast endpoint fetching OHLCV candles + matched market reference overlay for the requested timeframe (`15m`, `1H`, `4H`, `1D`).
 - `GET /api/parity/markets?clipUsd=1000`
   - Returns `{ items: ParityAssetSummary[], updatedAt }` for the top 8 curated Solana RWAs (`clipUsd` min `50`).
 - `GET /api/crypto/trending?clipUsd=1000`
   - Returns `{ items: ParityAssetSummary[], updatedAt }` for up to 12 trending non-RWA Solana tokens (`clipUsd` min `50`).
-- `GET /api/parity/asset/:idOrMint?mint=&clipUsd=1000&maxSpreadBps=50&maxImpactBps=50&maxTop10Pct=75&minLiquidityUsd=25000&blockStale=true`
-  - Resolves either curated/dynamic RWA IDs or arbitrary Solana token mints, returning `ParityAssetDetail` (`ohlcv` 72h hourly candles, `liquidityCliff`, `security`, `guardrail`, `mathAudit`). Returns `404` if no Solana pools exist.
+- `GET /api/parity/asset/:idOrMint?mint=&clipUsd=1000&timeframe=1H&maxSpreadBps=50&maxImpactBps=50&maxTop10Pct=75&minLiquidityUsd=25000&blockStale=true`
+  - Resolves either curated/dynamic RWA IDs or arbitrary Solana token mints, returning `ParityAssetDetail`. Returns `404` if no Solana pools exist.
 - `GET /api/search?q=<query>`
   - Matches curated RWA markets locally plus `/onchain/search/pools?query=<q>&network=solana`, deduplicating mints and batch-resolving missing logos; returns `{ items: ParityAssetSummary[] }`.
-- `GET /api/quote?mint=&assetId=&direction=buy|sell&amountUsd=1000&...guardrails`
-  - Queries live Jupiter quote (fallback: pool constant-product model) + parity reference pricing and returns `QuoteResponse` with computed `allInCostBps`, `allInCostUsd`, `guardrail`, and `quoteResponseRaw`. Returns `400` if `mint` missing, `404` if pools unavailable.
+- `GET /api/quote?mint=&assetId=&direction=buy|sell&amountUsd=1000&payCurrency=USDC|SOL&payAmountUi=&...guardrails`
+  - Queries live Jupiter quote (fallback: pool constant-product model) for either **USDC** or **SOL** settlement (auto-locking `USDC` when trading native SOL), and returns `QuoteResponse` with `payCurrency`, `solPriceUsd`, `outUsd`, `guardrail`, and `quoteResponseRaw`. Returns `400` if `mint` missing, `404` if pools unavailable.
 - `POST /api/swap`
   - Body: `{ userPublicKey, quoteResponse, guardStatus, override?: boolean }`.
   - Rejects with `400` if missing keys or if `guardStatus === "BLOCKED" && !override`. Otherwise builds a serialized Solana swap transaction via Jupiter (`502` on upstream failure) and returns `{ swapTransaction, lastValidBlockHeight }`.
@@ -254,6 +259,6 @@ node scripts/download-logos.mjs    # Refresh public/logos/ & src/worker/lib/stat
 - Cloudflare Workers Builds / GitHub Actions Secrets:
   - Worker Runtime Secret: `COINGECKO_API_KEY`
   - GitHub Actions CI/CD Secrets (`deploy.yml`): `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and optionally `COINGECKO_API_KEY`.
-- Ephemeral Storage Caveat: `saveSignedCallout` stores up to 25 signed callouts in isolate memory plus Cloudflare `caches.default` (`86400s` TTL, edge-POP scoped, and `caches.default` can be bypassed on `*.workers.dev` preview subdomains). If durable global persistence is added later, bind Cloudflare D1 or KV in `wrangler.jsonc` and update `callouts.ts` + `npm run cf-typegen`.
+- Ephemeral Storage Caveat: When `VYPER_CALLOUTS` KV namespace is bound in Cloudflare Dashboard (**Settings > Bindings**), `saveSignedCallout` persists up to 50 signed callouts globally in KV (`signed-callouts:v1`). When `VYPER_CALLOUTS` is not bound, it automatically falls back to isolate memory + Cloudflare `caches.default`.
 - Browser Bundle Polyfill: `src/client/polyfills.ts` must stay imported first in `src/client/main.tsx` so `@solana/web3.js` `Buffer` usage works in browser runtimes without `vite-plugin-node-polyfills`.
 - Local Wrangler Sandboxed Windows Note: If Wrangler fails writing logs to AppData in restricted shells, set `XDG_CONFIG_HOME` to a writable directory inside `.wrangler/`. Also note Vitest requires `...(process.env.VITEST ? [] : [cloudflare()])` in `vite.config.ts` so unit tests run cleanly in Node without spinning up Workerd unnecessarily.

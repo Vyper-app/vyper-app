@@ -94,7 +94,7 @@ export function PostCalloutModal({
     setSubmitting(true);
     try {
       const timestamp = Date.now();
-      const cleanNote = note.trim() || `${direction.toUpperCase()} ${chosen.symbol} parity setup`;
+      const cleanNote = note.trim() || `${direction.toUpperCase()} ${chosen.symbol} trade setup`;
       const verifiedSizeNum = hasVerifiedHolding ? Math.round(matchingHolding!.valueUsd) : 0;
       const maxSpreadNum = Math.max(5, Number(maxSpreadBps) || 50);
 
@@ -186,28 +186,28 @@ export function PostCalloutModal({
             )}
             <div className="space-y-0.5">
               {checkingProof ? (
-                <span className="text-[#D0D7E2]">Checking Solana holdings via CoinGecko</span>
+                <span className="text-[#D0D7E2]">Checking your Solana wallet balance</span>
               ) : hasVerifiedHolding ? (
                 <>
                   <div className="font-semibold text-[#F4F6FA]">
-                    Onchain Position Verified ({fmtUsd(matchingHolding!.valueUsd)})
+                    Position Verified ({fmtUsd(matchingHolding!.valueUsd)})
                   </div>
                   <div className="opacity-90">
-                    Real holding size is verified automatically from your wallet balance
+                    Your real holding size is verified automatically from your wallet
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="font-semibold text-[#D0D7E2]">Onchain Proof Guard</div>
+                  <div className="font-semibold text-[#D0D7E2]">Verified Position Check</div>
                   <div>
-                    Only wallets holding or recently swapping at least $10 of this token on Solana can publish. Size is pulled directly from CoinGecko
+                    To prevent fake callouts, your wallet needs at least $10 in balance or a recent swap for this token.
                   </div>
                 </>
               )}
             </div>
           </div>
 
-          {/* Direction & Guard Cap */}
+          {/* Direction & Price Gap Limit */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-[#98A2B3]">Side</label>
@@ -232,18 +232,22 @@ export function PostCalloutModal({
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-[#98A2B3]">Max Parity Cap</label>
+              <label className="text-[11px] font-medium text-[#98A2B3]">Max Price Gap</label>
               <div className="grid grid-cols-3 gap-1 shade-well p-1 rounded-xl">
-                {['25', '50', '100'].map((bps) => (
+                {[
+                  { bps: '50', label: '0.5%' },
+                  { bps: '100', label: '1%' },
+                  { bps: '200', label: '2%' },
+                ].map((opt) => (
                   <button
-                    key={bps}
+                    key={opt.bps}
                     type="button"
-                    onClick={() => setMaxSpreadBps(bps)}
+                    onClick={() => setMaxSpreadBps(opt.bps)}
                     className={`h-8 rounded-lg text-[11px] font-mono-num font-semibold cursor-pointer ${
-                      maxSpreadBps === bps ? 'status-pill-blue' : 'text-[#98A2B3]'
+                      maxSpreadBps === opt.bps ? 'status-pill-blue' : 'text-[#98A2B3]'
                     }`}
                   >
-                    {bps}
+                    {opt.label}
                   </button>
                 ))}
               </div>
@@ -251,12 +255,12 @@ export function PostCalloutModal({
           </div>
 
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-[#98A2B3]">Thesis Note</label>
+            <label className="text-[11px] font-medium text-[#98A2B3]">Note</label>
             <input
               maxLength={100}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Discounted vs Nasdaq close"
+              placeholder="Discounted vs market close"
               className="w-full h-10 rounded-xl shade-well px-3 text-[12px] text-[#F4F6FA] placeholder:text-[#636E80] focus:outline-none"
             />
           </div>

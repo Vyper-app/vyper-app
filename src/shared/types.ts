@@ -3,6 +3,8 @@ export type RwaCategory = 'stock' | 'etf' | 'commodity';
 export type MarketHoursState = 'open' | 'after_hours' | 'closed' | 'unknown';
 export type GuardrailStatus = 'PASS' | 'BLOCKED';
 export type AuditGrade = 'A' | 'B' | 'C' | 'D' | 'F';
+export type ChartTimeframe = '15m' | '1H' | '4H' | '1D';
+export type PayCurrency = 'USDC' | 'SOL';
 
 export interface ParitySpread {
   spreadBps: number;
@@ -278,10 +280,13 @@ export interface LiveTickerEvent {
 export interface QuoteResponse {
   inputMint: string;
   outputMint: string;
+  payCurrency?: PayCurrency;
+  solPriceUsd?: number;
   inAmountRaw: string;
   outAmountRaw: string;
   inAmountUi: number;
   outAmountUi: number;
+  outUsd?: number;
   clipUsd: number;
   priceImpactBps: number;
   routeLabel: string;

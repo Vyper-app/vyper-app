@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChartLineUp } from '@phosphor-icons/react';
 import { computeParitySpreadBps } from '@shared/math';
-import type { OhlcvPoint } from '@shared/types';
-import { fmtBps, fmtPrice, isSpreadHealthy } from '../lib/format';
+import type { ChartTimeframe, OhlcvPoint } from '@shared/types';
+import { fmtPrice, fmtSpreadPct, isSpreadHealthy } from '../lib/format';
 
 interface PriceChartProps {
   ohlcv: OhlcvPoint[];
@@ -10,8 +10,13 @@ interface PriceChartProps {
   showReferenceLine: boolean;
   maxSpreadBps?: number;
   direction?: 'buy' | 'sell';
+  timeframe: ChartTimeframe;
+  onChangeTimeframe: (tf: ChartTimeframe) => void;
+  loading?: boolean;
   height?: number;
 }
+
+const TIMEFRAMES: ChartTimeframe[] = ['15m', '1H', '4H', '1D'];
 
 function CandleIcon({ size = 12 }: { size?: number }) {
   return (
@@ -30,12 +35,19 @@ export function PriceChart({
   showReferenceLine,
   maxSpreadBps = 50,
   direction = 'buy',
-  height = 225,
+  timeframe,
+  onChangeTimeframe,
+  loading = false,
+  height = 245,
 }: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(560);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
+
+  useEffect(() => {
+    setHoverIdx(null);
+  }, [timeframe, ohlcv.length]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -100,12 +112,33 @@ export function PriceChart({
 
   if (series.length < 2) {
     return (
-      <div
-        ref={containerRef}
-        style={{ height }}
-        className="w-full px-4 sm:px-5 flex items-center justify-center text-[12px] text-[#636E80] bg-[#090B0E]"
-      >
-        Loading historical pool series
+      <div ref={containerRef} className="w-full px-4 sm:px-5 py-3 space-y-2 bg-[#090B0E]">
+        <div className="flex items-center justify-end gap-2">
+          <div className="flex items-center gap-0.5 bg-[#0E131B] p-0.5 rounded-lg border border-white/[0.06]">
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                aria-label={`Timeframe ${tf}`}
+                aria-pressed={timeframe === tf}
+                onClick={() => onChangeTimeframe(tf)}
+                className={`h-6 px-2 rounded-md text-[10px] font-medium cursor-pointer transition-colors ${
+                  timeframe === tf
+                    ? 'bg-[#3B82F6] text-white'
+                    : 'text-[#98A2B3] hover:text-[#F4F6FA]'
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div
+          style={{ height }}
+          className="w-full flex items-center justify-center text-[12px] text-[#636E80]"
+        >
+          Loading price chart
+        </div>
       </div>
     );
   }
@@ -149,12 +182,12 @@ export function PriceChart({
   const spreadOk =
     activeSpread !== null ? isSpreadHealthy(activeSpread, maxSpreadBps, direction) : true;
 
-  const activeDate = new Date(activePt.ts * 1000).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const activeDate = new Date(activePt.ts * 1000).toLocaleString(
+    'en-US',
+    timeframe === '1D'
+      ? { month: 'short', day: 'numeric', year: 'numeric' }
+      : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+  );
 
   const gridLevels = [bounds.max, (bounds.max + bounds.min) / 2, bounds.min];
 
@@ -167,7 +200,7 @@ export function PriceChart({
 
   return (
     <div ref={containerRef} className="w-full px-4 sm:px-5 py-3 space-y-2 overflow-hidden bg-[#090B0E]">
-      {/* Compact Readout + Candles/Line Switcher */}
+      {/* Compact Readout + Timeframes + Candles/Line Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
           {chartType === 'candles' ? (
@@ -188,7 +221,7 @@ export function PriceChart({
           ) : (
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-[#3B82F6]" />
-              <span className="text-[#98A2B3]">Solana</span>
+              <span className="text-[#98A2B3]">Price</span>
               <span className="font-mono-num font-semibold text-[#F4F6FA]">
                 {fmtPrice(activePt.close)}
               </span>
@@ -198,26 +231,50 @@ export function PriceChart({
           {showReferenceLine && activeRef > 0 && (
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-[#636E80]" />
-              <span className="text-[#98A2B3]">Ref</span>
+              <span className="text-[#98A2B3]">Market</span>
               <span className="font-mono-num font-semibold text-[#D0D7E2]">
                 {fmtPrice(activeRef)}
               </span>
             </div>
           )}
 
-          {activeSpread !== null && (
+          {activeSpread !== null && Math.abs(activeSpread) >= 1 && (
             <span
               className={`px-2 py-0.5 rounded-full font-mono-num font-medium ${
                 spreadOk ? 'status-pill-pass' : 'status-pill-danger'
               }`}
             >
-              {fmtBps(activeSpread)}
+              {fmtSpreadPct(activeSpread)}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <span className="font-mono-num text-[#636E80] hidden sm:inline">{activeDate}</span>
+
+          <div
+            role="group"
+            aria-label="Chart timeframe"
+            className="flex items-center gap-0.5 bg-[#0E131B] p-0.5 rounded-lg border border-white/[0.06]"
+          >
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                aria-label={`Timeframe ${tf}`}
+                aria-pressed={timeframe === tf}
+                onClick={() => onChangeTimeframe(tf)}
+                className={`h-6 px-2 rounded-md text-[10px] font-mono-num font-medium cursor-pointer transition-colors ${
+                  timeframe === tf
+                    ? 'bg-[#3B82F6] text-white'
+                    : 'text-[#98A2B3] hover:text-[#F4F6FA]'
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+
           <div
             role="group"
             aria-label="Chart mode"
@@ -258,7 +315,9 @@ export function PriceChart({
       {/* Edge-to-Edge SVG Chart + Volume + Right Price Axis */}
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full block select-none"
+        className={`w-full block select-none transition-opacity duration-150 ${
+          loading ? 'opacity-60' : 'opacity-100'
+        }`}
         style={{ height }}
         onMouseLeave={() => setHoverIdx(null)}
         onMouseMove={(e) => handlePointerIdx(e.clientX, e.currentTarget.getBoundingClientRect())}
@@ -275,7 +334,6 @@ export function PriceChart({
           </linearGradient>
         </defs>
 
-        {/* Horizontal Grid + Right Price Axis Labels */}
         {gridLevels.map((lvl, idx) => {
           const y = getY(lvl);
           return (
@@ -301,7 +359,6 @@ export function PriceChart({
           );
         })}
 
-        {/* Volume Histogram at Bottom */}
         {series.map((pt, i) => {
           const cx = getX(i);
           const barH = Math.max(1.5, (pt.volumeUsd / bounds.maxVol) * volumeBandH);
@@ -319,7 +376,6 @@ export function PriceChart({
           );
         })}
 
-        {/* Reference Oracle Dashed Overlay */}
         {refPath && (
           <path
             d={refPath}
@@ -387,7 +443,6 @@ export function PriceChart({
           </g>
         )}
 
-        {/* Active Crosshair */}
         <line
           x1={getX(activeIdx)}
           x2={getX(activeIdx)}

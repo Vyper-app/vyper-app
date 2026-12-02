@@ -1,31 +1,25 @@
 # Vyper
 
-**Guarded Solana Execution Workstation, Post-Trade Execution Forensics, and Onchain-Verified Social Callouts powered by CoinGecko Pro API and PARITY.**
+**Consumer Solana Trading Workspace for Tokenized Stocks, Gold, and Onchain Assets with Automatic Price Protection and Verified Live Callouts.**
 
-Built for **Long Tail: Trading & Financial Markets**.
+Built with React 19, Vite, Tailwind CSS v4, CoinGecko Pro API, Jupiter Swap API, and Cloudflare Workers.
 
 ---
 
-## Core Workstation Views
+## Core Experience
 
-1. **Explore Screener (`Explore`)**
-   Multi-layout market screener (`Grid`, `Compact Grid`, and `Table` views) covering Solana tokenized equities, ETFs, and commodities (`xStocks`, `Ondo`, `Backpack`, `Tether Gold`, `Paxos`) alongside trending Solana pools, ranked with live cross-issuer parity spreads, liquidity depth, and Pyth market hours.
+1. **Markets Screener (`Explore`)**
+   Multi-layout market screener (`Grid`, `Compact Grid`, and `Table` views) covering Solana tokenized stocks, ETFs, gold (`xStocks`, `Ondo`, `Backpack`, `Tether Gold`, `Paxos`), and trending Solana tokens with a persistent **Watchlist** tab and instant search (`⌘K`).
 
-2. **Parity Terminal & Guarded Swap (`Parity Terminal`)**
-   - **Candlestick + Volume & Line Chart**: Interactive 1H CoinGecko pool OHLCV candlestick and volume chart (`Candles` / `Line` toggle) overlaid against Reference Oracle pricing (`Yahoo Finance` equities/commodities + `Pyth Hermes` market hours).
-   - **Cross-Issuer Routing & Guarded Execution**: Routes across Solana DEXs (`Raydium`, `Meteora`, `Orca`, `Jupiter`) and evaluates user guardrails (spread cap, impact cap, liquidity floor, Top 10 holder concentration, and staleness). When caps are breached, Vyper recommends the best available issuer route and requires an explicit caution override (`override=true`) instead of silently routing into bad liquidity.
+2. **Trade & Multi-Timeframe Chart (`Trade`)**
+   - **Candlestick & Line Chart**: Interactive `15m`, `1H`, `4H`, and `1D` OHLCV candlestick + volume chart (`Candles` / `Line` toggle) with a live market reference line on tokenized equities/gold.
+   - **Auto-Routed Best Price & SOL/USDC Payments**: Automatically selects the best Solana route behind the scenes, supports paying or settling in **USDC** or **SOL**, displays real wallet balances with `25%` / `50%` / `Max` quick-fill buttons, and enforces quiet price-protection checks before signing via Phantom or Solflare.
 
-3. **Execution Audit (`Execution Audit`)**
-   Audits any Solana wallet's swap history against CoinGecko 1-minute OHLCV candle bounds to quantify **Hidden Execution Tax** (USD and bps), anomalous/likely sandwiched fills, and venue drag across Raydium, Meteora, Orca, and PumpSwap.
+3. **Wallet Holdings & Activity (`Wallet`)**
+   Displays live Solana balances, PnL metrics, **Holdings**, and a clean **Activity** feed of recent swaps (`Good Price` / `High Slippage`, Solscan links), plus 1-click **Follow / Following** for any trader profile.
 
-4. **Wallet Portfolio (`Wallet`)**
-   Displays live Solana holdings, unrealized and realized PnL metrics, and 1-click routing directly into `Parity Terminal` for exit or rebalancing checks.
-
-5. **Onchain-Verified Social Callouts & Solana Blinks (`Live Callouts`)**
-   Collapsible live rail combining onchain Solana pool whale swaps (`Onchain Tx` Solscan links) with Ed25519 wallet-signed trader callouts (`POST /api/callouts`):
-   - Enforces a 10-minute signature freshness window (`400` if expired).
-   - Verifies wallet balance (`>= $10`) or recent matching Solana swap (`>= $10` volume) via CoinGecko Pro API before accepting a callout (`403` otherwise), and derives position size server-side (`verified_holding` / `verified_trade`).
-   - Supports 1-click **Guarded Copy** and shareable **Solana Actions / Blinks** (`/actions.json`, `/api/actions/guarded-swap`).
+4. **Verified Live Callouts & Solana Blinks (`Live Callouts`)**
+   Live rail combining onchain Solana whale swaps with Ed25519 wallet-signed trader callouts validated server-side against CoinGecko Solana balances and trades (`>= $10`), with a **Following** filter, 1-click **Copy Buy/Sell**, and shareable **Solana Actions / Blinks** (`/actions.json`, `/api/actions/guarded-swap`).
 
 ---
 
@@ -113,6 +107,7 @@ If you prefer native Cloudflare Dashboard deployments from GitHub:
 - **Build command**: `npm run build`
 - **Deploy command**: `npx wrangler deploy`
 - **Environment secret**: Add `COINGECKO_API_KEY` in the Worker's **Settings > Variables and Secrets**.
+- **Persistent Callouts (Optional)**: Create a Workers KV namespace in Cloudflare Dashboard and bind it to variable name `VYPER_CALLOUTS` under **Settings > Bindings** to persist signed trader callouts globally across deployments (falls back automatically to Worker Cache API + memory when unbound).
 
 ### 3. Manual CLI Deploy
 ```bash

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowsDownUp,
   CaretDown,
@@ -18,11 +18,19 @@ import type {
   GuardrailSettings,
   ParityAssetDetail,
   ParityAssetSummary,
+  PayCurrency,
   QuoteResponse,
 } from '@shared/types';
 import { buildSwapTx, fetchSwapQuote, searchAssets } from '../lib/api';
-import { fmtBps, fmtPrice, fmtTokenAmount, fmtUsd, isSpreadHealthy } from '../lib/format';
-import { TokenAvatar, USDC_LOGO_URL } from './BrandMarks';
+import {
+  fmtGuardWarning,
+  fmtPrice,
+  fmtPriceCheck,
+  fmtTokenAmount,
+  fmtUsd,
+} from '../lib/format';
+import { SOL_MINT, type WalletBalancesState } from '../lib/useWalletBalances';
+import { SOL_LOGO_URL, TokenAvatar, USDC_LOGO_URL } from './BrandMarks';
 import { useWalletUi } from './WalletProviderShell';
 
 interface SwapTabProps {
@@ -33,15 +41,26 @@ interface SwapTabProps {
   selectedMint: string;
   clipUsd: number;
   direction: 'buy' | 'sell';
+  payCurrency: PayCurrency;
+  solPriceUsd: number;
+  walletBalances: WalletBalancesState;
   settings: GuardrailSettings;
   onChangeClipUsd: (usd: number) => void;
   onChangeDirection: (dir: 'buy' | 'sell') => void;
+  onChangePayCurrency: (currency: PayCurrency) => void;
   onSelectAsset: (assetId: string, mint: string) => void;
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
   onOpenMobileParity?: () => void;
   mobileButtonLabel?: string;
   onSwapSuccess?: () => void;
+}
+
+function formatInputNum(value: number, maxDecimals = 4): string {
+  if (!Number.isFinite(value) || value <= 0) return '';
+  if (value >= 100) return String(Math.round(value * 100) / 100);
+  const factor = 10 ** maxDecimals;
+  return String(Math.round(value * factor) / factor);
 }
 
 export function SwapTab({
@@ -52,14 +71,18 @@ export function SwapTab({
   selectedMint,
   clipUsd,
   direction,
+  payCurrency,
+  solPriceUsd,
+  walletBalances,
   settings,
   onChangeClipUsd,
   onChangeDirection,
+  onChangePayCurrency,
   onSelectAsset,
   onChangeSettings,
   onOpenBlink,
   onOpenMobileParity,
-  mobileButtonLabel = 'Parity Chart',
+  mobileButtonLabel = 'View Chart',
   onSwapSuccess,
 }: SwapTabProps) {
   const { connection } = useConnection();
@@ -72,7 +95,7 @@ export function SwapTab({
   const [pickerTab, setPickerTab] = useState<'rwa' | 'crypto'>('rwa');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ParityAssetSummary[] | null>(null);
-  const [guardsOpen, setGuardsOpen] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const [cautionAccepted, setCautionAccepted] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [txFeedback, setTxFeedback] = useState<{
@@ -81,12 +104,63 @@ export function SwapTab({
     sig?: string;
   } | null>(null);
 
+  const isTargetSol = selectedMint === SOL_MINT;
+  const effectivePayCurrency: PayCurrency = isTargetSol ? 'USDC' : payCurrency;
+  const safeSolPrice = solPriceUsd > 0 ? solPriceUsd : 150;
+
+  const bestIssuer = detail?.asset.bestIssuer ?? null;
+  const activeIssuer =
+    detail?.asset.issuers.find((i) => i.mint === selectedMint) ?? bestIssuer;
+  const isBestSelected = !bestIssuer || bestIssuer.mint === selectedMint;
+  const isMultiIssuerRwa = Boolean(detail && detail.asset.kind === 'rwa' && detail.asset.issuers.length > 1);
+  const actionVerb = direction === 'buy' ? 'Buy' : 'Sell';
+  const displaySymbol = detail?.asset.displaySymbol ?? activeIssuer?.symbol ?? 'TOKEN';
+  const displayLogo = detail?.asset.logoUrl ?? activeIssuer?.logoUrl ?? null;
+  const spotPriceUsd =
+    detail?.selectedPool?.priceUsd ??
+    activeIssuer?.priceUsd ??
+    detail?.asset.referencePriceUsd ??
+    0;
+
+  const computePayFromUsd = (usd: number): string => {
+    if (direction === 'buy') {
+      if (effectivePayCurrency === 'SOL') {
+        return formatInputNum(usd / safeSolPrice, 4);
+      }
+      return formatInputNum(usd, 2);
+    }
+    if (spotPriceUsd > 0) {
+      return formatInputNum(usd / spotPriceUsd, 4);
+    }
+    return formatInputNum(usd, 2);
+  };
+
+  const [payAmountStr, setPayAmountStr] = useState<string>(() => computePayFromUsd(clipUsd));
+  const localSyncedClipRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (
+      localSyncedClipRef.current !== null &&
+      Math.abs(localSyncedClipRef.current - clipUsd) < 0.05
+    ) {
+      return;
+    }
+    localSyncedClipRef.current = null;
+    setPayAmountStr(computePayFromUsd(clipUsd));
+  }, [clipUsd, direction, effectivePayCurrency, selectedMint, spotPriceUsd, safeSolPrice]);
+
   useEffect(() => {
     setCautionAccepted(false);
-  }, [selectedMint, selectedAssetId, direction, clipUsd]);
+  }, [selectedMint, selectedAssetId, direction, clipUsd, effectivePayCurrency]);
+
+  const parsedPayAmount = Number(payAmountStr);
+  const activePayAmountUi =
+    Number.isFinite(parsedPayAmount) && parsedPayAmount > 0 ? parsedPayAmount : undefined;
 
   useEffect(() => {
     if (!selectedMint) return;
+    if (activePayAmountUi !== undefined && activePayAmountUi <= 0) return;
+
     let cancelled = false;
     setQuoteLoading(true);
     setTxFeedback(null);
@@ -96,8 +170,10 @@ export function SwapTab({
         mint: selectedMint,
         assetId: selectedAssetId,
         direction,
-        amountUsd: Math.max(10, clipUsd),
+        amountUsd: Math.max(1, clipUsd),
         settings,
+        payCurrency: effectivePayCurrency,
+        payAmountUi: activePayAmountUi,
       })
         .then((q) => {
           if (!cancelled) setQuote(q);
@@ -114,7 +190,15 @@ export function SwapTab({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [selectedMint, selectedAssetId, direction, clipUsd, settings]);
+  }, [
+    selectedMint,
+    selectedAssetId,
+    direction,
+    clipUsd,
+    settings,
+    effectivePayCurrency,
+    activePayAmountUi,
+  ]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -131,19 +215,100 @@ export function SwapTab({
     return () => clearTimeout(timer);
   }, [searchQuery, pickerOpen]);
 
-  const bestIssuer = detail?.asset.bestIssuer ?? null;
-  const activeIssuer =
-    detail?.asset.issuers.find((i) => i.mint === selectedMint) ?? bestIssuer;
-  const isBestSelected = !bestIssuer || bestIssuer.mint === selectedMint;
-  const actionVerb = direction === 'buy' ? 'Buy' : 'Sell';
-  const displaySymbol = activeIssuer?.symbol ?? detail?.asset.displaySymbol ?? 'SELECT';
-  const displayLogo = activeIssuer?.logoUrl ?? detail?.asset.logoUrl ?? null;
+  const activeBalance =
+    direction === 'buy'
+      ? effectivePayCurrency === 'SOL'
+        ? walletBalances.solBalance
+        : walletBalances.usdcBalance
+      : walletBalances.tokenBalance;
+
+  const activeBalanceLabel =
+    direction === 'buy' ? effectivePayCurrency : displaySymbol;
+
+  const hasSpendableBalance = Boolean(connected && activeBalance !== null && activeBalance > 0);
+
+  const handlePayInputChange = (raw: string) => {
+    setPayAmountStr(raw);
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return;
+    const nextUsd =
+      direction === 'buy'
+        ? effectivePayCurrency === 'SOL'
+          ? num * safeSolPrice
+          : num
+        : spotPriceUsd > 0
+          ? num * spotPriceUsd
+          : num;
+    const clampedUsd = Math.max(1, Math.round(nextUsd * 100) / 100);
+    localSyncedClipRef.current = clampedUsd;
+    onChangeClipUsd(clampedUsd);
+  };
+
+  const handleSelectPct = (pct: number) => {
+    if (activeBalance === null || activeBalance <= 0) return;
+    let amount = activeBalance * pct;
+    if (direction === 'buy' && effectivePayCurrency === 'SOL' && pct >= 0.99) {
+      amount = Math.max(0, activeBalance - 0.01);
+    }
+    if (amount <= 0) return;
+    const formatted = formatInputNum(amount, 4);
+    handlePayInputChange(formatted);
+  };
+
+  const handleSelectUsdPreset = (usd: number) => {
+    localSyncedClipRef.current = null;
+    onChangeClipUsd(usd);
+    setPayAmountStr(computePayFromUsd(usd));
+  };
+
+  const handleToggleCurrency = () => {
+    if (isTargetSol) return;
+    const next: PayCurrency = effectivePayCurrency === 'USDC' ? 'SOL' : 'USDC';
+    localSyncedClipRef.current = null;
+    onChangePayCurrency(next);
+  };
 
   const activeVerdict = quote?.guardrail ?? detail?.guardrail;
   const isBlocked = activeVerdict?.status === 'BLOCKED';
-  const assetTokenOut =
-    quote?.outAmountUi ??
-    (activeIssuer && activeIssuer.priceUsd > 0 ? clipUsd / activeIssuer.priceUsd : 0);
+  const activeSpread =
+    quote?.spreadBps ?? detail?.selectedPool?.spreadBps ?? activeIssuer?.spreadBps ?? 0;
+  const priceCheck = fmtPriceCheck(activeSpread, settings.maxSpreadBps, direction);
+
+  const payUsdValue =
+    activePayAmountUi !== undefined
+      ? direction === 'buy'
+        ? effectivePayCurrency === 'SOL'
+          ? activePayAmountUi * safeSolPrice
+          : activePayAmountUi
+        : spotPriceUsd > 0
+          ? activePayAmountUi * spotPriceUsd
+          : clipUsd
+      : clipUsd;
+
+  const fallbackOutAmount =
+    direction === 'buy'
+      ? spotPriceUsd > 0
+        ? payUsdValue / spotPriceUsd
+        : 0
+      : effectivePayCurrency === 'SOL'
+        ? payUsdValue / safeSolPrice
+        : payUsdValue;
+
+  const displayOutAmount = quote?.outAmountUi ?? fallbackOutAmount;
+  const receiveUsdValue =
+    quote?.outUsd ??
+    (direction === 'buy'
+      ? spotPriceUsd > 0
+        ? displayOutAmount * spotPriceUsd
+        : payUsdValue
+      : effectivePayCurrency === 'SOL'
+        ? displayOutAmount * safeSolPrice
+        : displayOutAmount);
+
+  const unitRateUsd =
+    quote?.effectivePriceUsd && quote.effectivePriceUsd > 0
+      ? quote.effectivePriceUsd
+      : spotPriceUsd;
 
   const handleSwap = async (override = false) => {
     setTxFeedback(null);
@@ -154,7 +319,7 @@ export function SwapTab({
     if (!quote?.quoteResponseRaw) {
       setTxFeedback({
         type: 'error',
-        text: 'No live Jupiter swap route for this clip size. Try adjusting size or switching issuer.',
+        text: 'No live swap route for this amount. Try adjusting the size.',
       });
       return;
     }
@@ -185,7 +350,7 @@ export function SwapTab({
       if (confirmResult === 'timeout') {
         setTxFeedback({
           type: 'info',
-          text: 'Submitted to Solana (verify on Solscan)',
+          text: 'Submitted to Solana (check Solscan)',
           sig: signature,
         });
       } else if (confirmResult.value.err) {
@@ -193,15 +358,16 @@ export function SwapTab({
       } else {
         setTxFeedback({
           type: 'success',
-          text: 'Swap confirmed on Solana',
+          text: 'Swap confirmed',
           sig: signature,
         });
       }
+      walletBalances.refresh();
       onSwapSuccess?.();
     } catch (err) {
       setTxFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Transaction rejected',
+        text: err instanceof Error ? err.message : 'Transaction cancelled',
       });
     } finally {
       setExecuting(false);
@@ -212,44 +378,108 @@ export function SwapTab({
   const pickerItems =
     searchResults !== null ? searchResults : pickerTab === 'rwa' ? rwaMarkets : cryptoMarkets;
 
+  const tolerancePct = Number((settings.maxSpreadBps / 100).toFixed(2));
+
   return (
     <div className="relative">
+      {/* Buy / Sell Segmented Bar */}
+      <div className="px-3.5 pt-3 pb-2">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0D1118]">
+          {(['buy', 'sell'] as const).map((side) => {
+            const active = direction === side;
+            return (
+              <button
+                key={side}
+                type="button"
+                onClick={() => {
+                  localSyncedClipRef.current = null;
+                  onChangeDirection(side);
+                }}
+                className={`h-8 rounded-lg text-[12px] font-semibold capitalize cursor-pointer transition-colors ${
+                  active
+                    ? side === 'buy'
+                      ? 'bg-[#22C55E]/18 text-[#22C55E]'
+                      : 'bg-[#EF4444]/18 text-[#F87171]'
+                    : 'text-[#98A2B3] hover:text-[#F4F6FA]'
+                }`}
+              >
+                {side}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Section 1: Pay / Flip / Receive Inputs */}
-      <div className="px-3.5 py-3 hairline-b space-y-2">
+      <div className="px-3.5 pb-3 hairline-b space-y-2">
         <div className="rounded-xl bg-[#0D1118] p-3 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-[#636E80]">
-              {direction === 'buy' ? 'Pay' : 'Sell'}
+              {direction === 'buy' ? 'You Pay' : 'You Sell'}
             </span>
-            <div className="flex items-center gap-1">
-              {[500, 1000, 5000, 25000].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => onChangeClipUsd(amt)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono-num font-medium cursor-pointer ${
-                    clipUsd === amt ? 'status-pill-blue' : 'bg-[#151A22] text-[#98A2B3]'
-                  }`}
-                >
-                  {amt >= 1000 ? `$${amt / 1000}K` : `$${amt}`}
-                </button>
-              ))}
-            </div>
+
+            {hasSpendableBalance ? (
+              <div className="flex items-center gap-1">
+                {[0.25, 0.5, 1].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => handleSelectPct(pct)}
+                    className="px-2 py-0.5 rounded-md text-[10px] font-mono-num font-medium bg-[#151A22] hover:bg-[#1E2532] text-[#D0D7E2] cursor-pointer transition-colors"
+                  >
+                    {pct === 1 ? 'Max' : `${pct * 100}%`}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1">
+                {[50, 100, 500, 1000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => handleSelectUsdPreset(amt)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono-num font-medium cursor-pointer ${
+                      Math.abs(clipUsd - amt) < 1 ? 'status-pill-blue' : 'bg-[#151A22] text-[#98A2B3]'
+                    }`}
+                  >
+                    {amt >= 1000 ? `$${amt / 1000}K` : `$${amt}`}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-2">
             <input
               type="number"
-              min={10}
-              value={clipUsd}
-              onChange={(e) => onChangeClipUsd(Math.max(10, Number(e.target.value) || 0))}
+              min={0}
+              step="any"
+              aria-label={direction === 'buy' ? 'Pay amount' : 'Sell amount'}
+              value={payAmountStr}
+              onChange={(e) => handlePayInputChange(e.target.value)}
+              placeholder="0"
               className="w-full bg-transparent text-[22px] font-semibold font-mono-num text-[#F4F6FA] focus:outline-none"
             />
             {direction === 'buy' ? (
-              <div className="h-8 px-2.5 rounded-full shade-pill flex items-center gap-1.5 shrink-0">
-                <TokenAvatar src={USDC_LOGO_URL} symbol="USDC" size={18} />
-                <span className="text-[12px] font-semibold text-[#F4F6FA]">USDC</span>
-              </div>
+              <button
+                type="button"
+                aria-label="Select payment currency"
+                disabled={isTargetSol}
+                onClick={handleToggleCurrency}
+                className={`h-8 px-2.5 rounded-full shade-pill flex items-center gap-1.5 shrink-0 ${
+                  isTargetSol ? 'cursor-default' : 'hover:bg-[#1E2532] cursor-pointer'
+                }`}
+              >
+                <TokenAvatar
+                  src={effectivePayCurrency === 'SOL' ? SOL_LOGO_URL : USDC_LOGO_URL}
+                  symbol={effectivePayCurrency}
+                  size={18}
+                />
+                <span className="text-[12px] font-semibold text-[#F4F6FA]">
+                  {effectivePayCurrency}
+                </span>
+                {!isTargetSol && <CaretDown size={11} className="text-[#98A2B3]" />}
+              </button>
             ) : (
               <button
                 type="button"
@@ -264,10 +494,10 @@ export function SwapTab({
           </div>
 
           <div className="flex items-center justify-between text-[11px] font-mono-num text-[#636E80]">
-            <span>Size {fmtUsd(clipUsd)}</span>
-            {direction === 'sell' && activeIssuer && (
-              <span>
-                {fmtTokenAmount(clipUsd / Math.max(0.0001, activeIssuer.priceUsd))} {displaySymbol}
+            <span>≈ {fmtUsd(payUsdValue)}</span>
+            {connected && activeBalance !== null && (
+              <span className="text-[#98A2B3]">
+                Bal: {fmtTokenAmount(activeBalance)} {activeBalanceLabel}
               </span>
             )}
           </div>
@@ -276,7 +506,11 @@ export function SwapTab({
         <div className="flex justify-center -my-3.5 relative z-10">
           <button
             type="button"
-            onClick={() => onChangeDirection(direction === 'buy' ? 'sell' : 'buy')}
+            aria-label="Flip Buy and Sell"
+            onClick={() => {
+              localSyncedClipRef.current = null;
+              onChangeDirection(direction === 'buy' ? 'sell' : 'buy');
+            }}
             className="w-7 h-7 rounded-lg bg-[#141923] border border-white/[0.07] flex items-center justify-center text-[#98A2B3] hover:text-[#3B82F6] transition-colors cursor-pointer"
           >
             <ArrowsDownUp size={13} weight="bold" />
@@ -286,26 +520,20 @@ export function SwapTab({
         <div className="rounded-xl bg-[#0D1118] p-3 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium text-[#636E80]">Receive</span>
-            {activeIssuer && detail?.asset.kind === 'rwa' && (
+            {detail?.asset.kind === 'rwa' && (
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-mono-num font-medium ${
-                  isSpreadHealthy(activeIssuer.spreadBps, settings.maxSpreadBps, direction)
-                    ? 'status-pill-pass'
-                    : 'status-pill-danger'
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                  priceCheck.healthy ? 'status-pill-pass' : 'status-pill-danger'
                 }`}
               >
-                Parity {fmtBps(activeIssuer.spreadBps)}
+                {priceCheck.label}
               </span>
             )}
           </div>
 
           <div className="flex items-center justify-between gap-2">
             <div className="text-[22px] font-semibold font-mono-num text-[#F4F6FA] truncate">
-              {quoteLoading
-                ? '...'
-                : direction === 'buy'
-                  ? fmtTokenAmount(assetTokenOut)
-                  : fmtTokenAmount(quote?.outAmountUi ?? clipUsd)}
+              {quoteLoading ? '...' : fmtTokenAmount(displayOutAmount)}
             </div>
 
             {direction === 'buy' ? (
@@ -319,78 +547,53 @@ export function SwapTab({
                 <CaretDown size={11} className="text-[#98A2B3]" />
               </button>
             ) : (
-              <div className="h-8 px-2.5 rounded-full shade-pill flex items-center gap-1.5 shrink-0">
-                <TokenAvatar src={USDC_LOGO_URL} symbol="USDC" size={18} />
-                <span className="text-[12px] font-semibold text-[#F4F6FA]">USDC</span>
-              </div>
+              <button
+                type="button"
+                aria-label="Select receive currency"
+                disabled={isTargetSol}
+                onClick={handleToggleCurrency}
+                className={`h-8 px-2.5 rounded-full shade-pill flex items-center gap-1.5 shrink-0 ${
+                  isTargetSol ? 'cursor-default' : 'hover:bg-[#1E2532] cursor-pointer'
+                }`}
+              >
+                <TokenAvatar
+                  src={effectivePayCurrency === 'SOL' ? SOL_LOGO_URL : USDC_LOGO_URL}
+                  symbol={effectivePayCurrency}
+                  size={18}
+                />
+                <span className="text-[12px] font-semibold text-[#F4F6FA]">
+                  {effectivePayCurrency}
+                </span>
+                {!isTargetSol && <CaretDown size={11} className="text-[#98A2B3]" />}
+              </button>
             )}
           </div>
 
           <div className="flex items-center justify-between text-[11px] font-mono-num text-[#636E80]">
-            <span>
-              {quote
-                ? `Fill ${fmtPrice(quote.effectivePriceUsd)}`
-                : activeIssuer
-                  ? `Spot ${fmtPrice(activeIssuer.priceUsd)}`
-                  : 'Select token'}
-            </span>
-            <span className="truncate max-w-[165px]">
-              {quote ? quote.routeLabel : activeIssuer?.bestDexName ?? 'Jupiter'}
-            </span>
+            <span>≈ {fmtUsd(receiveUsdValue)}</span>
+            {effectivePayCurrency === 'SOL' && (
+              <span>1 SOL ≈ {fmtPrice(safeSolPrice)}</span>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Section 2: PARITY Cross Issuer Switcher */}
-      {detail && detail.asset.kind === 'rwa' && detail.asset.issuers.length > 1 && (
-        <div className="px-3.5 py-3 hairline-b space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[#98A2B3]">Issuer Route</span>
-            <span className="text-[10px] text-[#636E80]">Sorted by All In Cost</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {detail.asset.issuers.map((iss, idx) => {
-              const selected = iss.mint === selectedMint;
-              const pass =
-                isSpreadHealthy(iss.spreadBps, settings.maxSpreadBps, direction) &&
-                iss.liquidityUsd >= settings.minLiquidityUsd;
-              return (
-                <button
-                  key={iss.mint}
-                  type="button"
-                  onClick={() => onSelectAsset(detail.asset.id, iss.mint)}
-                  className={`rounded-lg px-2 py-1.5 text-left cursor-pointer transition-colors ${
-                    selected
-                      ? 'bg-[#3B82F6]/14 border border-[#3B82F6]/35'
-                      : 'bg-[#0E131B] hover:bg-[#141A25] border border-white/[0.05]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold text-[#F4F6FA] truncate">
-                      {iss.issuerName}
-                    </span>
-                    {idx === 0 && (
-                      <span className="text-[9px] font-semibold uppercase tracking-wide text-[#3B82F6] shrink-0">
-                        Best
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className={`text-[10px] font-mono-num mt-0.5 ${
-                      pass ? 'text-[#22C55E]' : 'text-[#EF4444]'
-                    }`}
-                  >
-                    {fmtBps(iss.spreadBps)}
-                  </div>
-                </button>
-              );
-            })}
+      {/* Section 2: Clean Rate, Protection Status & Simple Tolerance Selector */}
+      <div className="px-3.5 py-3 hairline-b space-y-2.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-[#636E80]">Rate</span>
+          <div className="flex items-center gap-1.5">
+            {isMultiIssuerRwa && isBestSelected && (
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold status-pill-pass">
+                Best price
+              </span>
+            )}
+            <span className="font-mono-num text-[#D0D7E2]">
+              1 {displaySymbol} ≈ {fmtPrice(unitRateUsd)}
+            </span>
           </div>
         </div>
-      )}
 
-      {/* Section 3: Flat Quote Metrics, Guard Limits & Caution Recovery */}
-      <div className="px-3.5 py-3 hairline-b space-y-2.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             {isBlocked ? (
@@ -399,124 +602,71 @@ export function SwapTab({
               <ShieldCheck size={14} weight="duotone" className="text-[#22C55E]" />
             )}
             <span className="text-[11px] font-semibold text-[#F4F6FA]">
-              {isBlocked ? 'Guard Caution' : 'Guardrail Clear'}
+              {isBlocked ? 'Price Warning' : 'Price Protected'}
             </span>
           </div>
           <button
             type="button"
-            onClick={() => setGuardsOpen((v) => !v)}
+            onClick={() => setLimitsOpen((v) => !v)}
             className="text-[11px] text-[#98A2B3] hover:text-[#F4F6FA] flex items-center gap-1 cursor-pointer"
           >
             <SlidersHorizontal size={12} />
-            <span>Limits</span>
+            <span>{tolerancePct}% max gap</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-3 divide-x divide-white/[0.06] py-1 text-[11px]">
-          <div className="pr-2">
-            <div className="text-[10px] text-[#636E80]">All In Cost</div>
-            <div className="font-mono-num font-semibold text-[#F4F6FA] mt-0.5">
-              {quote ? fmtBps(quote.allInCostBps) : fmtBps(activeIssuer?.allInCostBps ?? 0)}
-            </div>
-          </div>
-          <div className="px-2.5">
-            <div className="text-[10px] text-[#636E80]">Fill Spread</div>
-            <div
-              className={`font-mono-num font-semibold mt-0.5 ${
-                isSpreadHealthy(
-                  quote?.spreadBps ?? activeIssuer?.spreadBps ?? 0,
-                  settings.maxSpreadBps,
-                  direction
-                )
-                  ? 'text-[#22C55E]'
-                  : 'text-[#EF4444]'
-              }`}
-            >
-              {fmtBps(quote?.spreadBps ?? activeIssuer?.spreadBps ?? 0)}
-            </div>
-          </div>
-          <div className="pl-2.5">
-            <div className="text-[10px] text-[#636E80]">Impact</div>
-            <div className="font-mono-num font-semibold text-[#F4F6FA] mt-0.5">
-              {fmtBps(quote?.priceImpactBps ?? activeIssuer?.estimatedImpactBps ?? 0, false)}
-            </div>
-          </div>
-        </div>
-
-        {quote?.routeSource === 'pool_model' && (
-          <div className="text-[10px] text-[#98A2B3]">
-            Pool model estimate · live Jupiter swap route unavailable for this size
-          </div>
-        )}
-
-        {guardsOpen && (
-          <div className="grid grid-cols-3 gap-2 pt-2 hairline-t">
-            <div className="space-y-1">
-              <label className="text-[10px] text-[#636E80]">Max Parity bps</label>
-              <input
-                type="number"
-                value={settings.maxSpreadBps}
-                onChange={(e) =>
-                  onChangeSettings({
-                    ...settings,
-                    maxSpreadBps: Math.max(5, Number(e.target.value) || 50),
-                  })
-                }
-                className="w-full h-8 rounded-lg bg-[#0D1118] border border-white/[0.06] px-2 text-[11px] font-mono-num text-[#F4F6FA] focus:outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[10px] text-[#636E80]">Max Impact bps</label>
-              <input
-                type="number"
-                value={settings.maxImpactBps}
-                onChange={(e) =>
-                  onChangeSettings({
-                    ...settings,
-                    maxImpactBps: Math.max(5, Number(e.target.value) || 50),
-                  })
-                }
-                className="w-full h-8 rounded-lg bg-[#0D1118] border border-white/[0.06] px-2 text-[11px] font-mono-num text-[#F4F6FA] focus:outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[10px] text-[#636E80]">Top 10 Cap %</label>
-              <input
-                type="number"
-                value={settings.maxTop10Pct}
-                onChange={(e) =>
-                  onChangeSettings({
-                    ...settings,
-                    maxTop10Pct: Math.max(10, Number(e.target.value) || 75),
-                  })
-                }
-                className="w-full h-8 rounded-lg bg-[#0D1118] border border-white/[0.06] px-2 text-[11px] font-mono-num text-[#F4F6FA] focus:outline-none"
-              />
+        {limitsOpen && (
+          <div className="pt-2 hairline-t space-y-1.5">
+            <div className="text-[10px] text-[#636E80]">Price protection tolerance</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { label: '0.5%', bps: 50 },
+                { label: '1%', bps: 100 },
+                { label: '2%', bps: 200 },
+              ].map((opt) => {
+                const active = settings.maxSpreadBps === opt.bps;
+                return (
+                  <button
+                    key={opt.bps}
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        maxSpreadBps: opt.bps,
+                        maxImpactBps: opt.bps,
+                      })
+                    }
+                    className={`h-8 rounded-lg text-[11px] font-mono-num font-semibold cursor-pointer transition-colors ${
+                      active
+                        ? 'status-pill-blue'
+                        : 'bg-[#0D1118] text-[#98A2B3] hover:text-[#F4F6FA]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Guardrail Caution Details & Best Route Recovery */}
+        {/* Caution Recovery Box (Only when blocked) */}
         {isBlocked && activeVerdict && (
           <div className="rounded-xl status-pill-danger p-2.5 space-y-2">
             <div className="space-y-0.5">
-              {activeVerdict.reasons.slice(0, 2).map((r) => (
-                <div key={r.code} className="text-[11px] flex items-center justify-between gap-2">
-                  <span className="font-semibold">{r.label}</span>
-                  <span className="font-mono-num text-[10px] opacity-90">{r.detail}</span>
-                </div>
-              ))}
+              {activeVerdict.reasons.slice(0, 1).map((r) => {
+                const warn = fmtGuardWarning(r);
+                return (
+                  <div key={r.code} className="text-[11px] space-y-0.5">
+                    <div className="font-semibold">{warn.title}</div>
+                    <div className="text-[10px] opacity-90">{warn.subtitle}</div>
+                  </div>
+                );
+              })}
             </div>
-
-            {isBestSelected && (
-              <div className="text-[11px] text-[#D0D7E2]">
-                Best available route selected. Review caution before signing.
-              </div>
-            )}
 
             <div className="flex flex-wrap gap-1.5">
               {activeVerdict.suggestedMint &&
-                activeVerdict.suggestedIssuerSymbol &&
                 activeVerdict.suggestedMint !== selectedMint && (
                   <button
                     type="button"
@@ -525,16 +675,16 @@ export function SwapTab({
                     }
                     className="px-2.5 py-1 rounded-lg bg-[#3B82F6] text-white text-[11px] font-semibold cursor-pointer"
                   >
-                    Switch to Best ({activeVerdict.suggestedIssuerSymbol})
+                    Use Best Price
                   </button>
                 )}
               {activeVerdict.suggestedClipUsd && (
                 <button
                   type="button"
-                  onClick={() => onChangeClipUsd(activeVerdict.suggestedClipUsd!)}
+                  onClick={() => handleSelectUsdPreset(activeVerdict.suggestedClipUsd!)}
                   className="px-2.5 py-1 rounded-lg shade-pill text-[#F4F6FA] text-[11px] font-mono-num cursor-pointer"
                 >
-                  Resize {fmtUsd(activeVerdict.suggestedClipUsd)}
+                  Lower to {fmtUsd(activeVerdict.suggestedClipUsd)}
                 </button>
               )}
             </div>
@@ -551,13 +701,13 @@ export function SwapTab({
               >
                 {cautionAccepted && <Check size={11} weight="bold" />}
               </span>
-              <span>I accept this risk caution</span>
+              <span>I understand, continue anyway</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Section 4: Primary Execute + Guarded Blink */}
+      {/* Section 3: Primary Execute + Share Blink */}
       <div className="px-3.5 py-3 space-y-2">
         {isBlocked ? (
           activeVerdict?.suggestedMint &&
@@ -572,14 +722,14 @@ export function SwapTab({
                 className="w-full h-11 rounded-2xl shade-btn-blue text-white text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ShieldCheck size={16} weight="bold" />
-                <span>Switch to Best Route {activeVerdict.suggestedIssuerSymbol}</span>
+                <span>Use Best Price</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCautionAccepted(true)}
                 className="w-full h-9 rounded-xl shade-btn-danger text-[12px] font-semibold cursor-pointer"
               >
-                Proceed with {displaySymbol} Caution
+                Continue Anyway
               </button>
             </div>
           ) : !cautionAccepted ? (
@@ -589,7 +739,7 @@ export function SwapTab({
               className="w-full h-11 rounded-2xl shade-btn-danger text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldWarning size={16} weight="bold" />
-              <span>Accept Caution to {actionVerb} {displaySymbol}</span>
+              <span>Review Warning to {actionVerb} {displaySymbol}</span>
             </button>
           ) : (
             <button
@@ -601,10 +751,10 @@ export function SwapTab({
               <ShieldWarning size={16} weight="bold" />
               <span>
                 {executing
-                  ? 'Signing Transaction'
+                  ? 'Confirming in Wallet'
                   : connected
-                    ? `Confirm ${actionVerb} ${displaySymbol} (Caution)`
-                    : `Connect Wallet to Confirm (${actionVerb})`}
+                    ? `${actionVerb} ${displaySymbol}`
+                    : `Connect Wallet to ${actionVerb} ${displaySymbol}`}
               </span>
             </button>
           )
@@ -618,7 +768,7 @@ export function SwapTab({
             <ShieldCheck size={16} weight="bold" />
             <span>
               {executing
-                ? 'Signing Transaction'
+                ? 'Confirming in Wallet'
                 : connected
                   ? `${actionVerb} ${displaySymbol}`
                   : `Connect Wallet to ${actionVerb} ${displaySymbol}`}
@@ -633,7 +783,7 @@ export function SwapTab({
             className="w-full h-9 rounded-xl shade-pill text-[12px] font-medium text-[#D0D7E2] hover:text-[#F4F6FA] hover:bg-[#1C2330] flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Lightning size={14} weight="duotone" className="text-[#3B82F6]" />
-            <span>Guarded Blink</span>
+            <span>Share Blink</span>
           </button>
 
           {onOpenMobileParity && (
@@ -681,7 +831,7 @@ export function SwapTab({
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-3xl shade-modal p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[14px] font-semibold text-[#F4F6FA]">Select Asset</span>
+              <span className="text-[14px] font-semibold text-[#F4F6FA]">Select Token</span>
               <button
                 type="button"
                 onClick={() => setPickerOpen(false)}
@@ -713,53 +863,55 @@ export function SwapTab({
                       pickerTab === t ? 'status-pill-blue' : 'text-[#98A2B3]'
                     }`}
                   >
-                    {t === 'rwa' ? 'Tokenized RWA' : 'Solana Crypto'}
+                    {t === 'rwa' ? 'Stocks & Gold' : 'Solana Tokens'}
                   </button>
                 ))}
               </div>
             )}
 
             <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
-              {pickerItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectAsset(item.id, item.bestIssuer.mint);
-                    setPickerOpen(false);
-                    setSearchQuery('');
-                  }}
-                  className="w-full rounded-2xl shade-row px-3 py-2 flex items-center justify-between text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <TokenAvatar src={item.logoUrl} symbol={item.displaySymbol} size={30} />
-                    <div className="min-w-0">
-                      <div className="text-[12px] font-semibold text-[#F4F6FA] truncate">
-                        {item.bestIssuer.symbol}
+              {pickerItems.map((item) => {
+                const check = fmtPriceCheck(item.spreadBps, settings.maxSpreadBps, direction);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      localSyncedClipRef.current = null;
+                      onSelectAsset(item.id, item.bestIssuer.mint);
+                      setPickerOpen(false);
+                      setSearchQuery('');
+                    }}
+                    className="w-full rounded-2xl shade-row px-3 py-2 flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <TokenAvatar src={item.logoUrl} symbol={item.displaySymbol} size={30} />
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold text-[#F4F6FA] truncate">
+                          {item.displaySymbol}
+                        </div>
+                        <div className="text-[10px] text-[#636E80] truncate">{item.name}</div>
                       </div>
-                      <div className="text-[10px] text-[#636E80] truncate">{item.name}</div>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[12px] font-mono-num text-[#F4F6FA]">
-                      {fmtPrice(item.bestIssuer.priceUsd)}
-                    </div>
-                    {item.kind === 'rwa' && (
-                      <div
-                        className={`text-[10px] font-mono-num ${
-                          isSpreadHealthy(item.spreadBps, settings.maxSpreadBps, direction)
-                            ? 'text-[#22C55E]'
-                            : 'text-[#EF4444]'
-                        }`}
-                      >
-                        {fmtBps(item.spreadBps)}
+                    <div className="text-right shrink-0">
+                      <div className="text-[12px] font-mono-num text-[#F4F6FA]">
+                        {fmtPrice(item.bestIssuer.priceUsd)}
                       </div>
-                    )}
-                  </div>
-                </button>
-              ))}
+                      {item.kind === 'rwa' && (
+                        <div
+                          className={`text-[10px] font-medium ${
+                            check.healthy ? 'text-[#22C55E]' : 'text-[#F87171]'
+                          }`}
+                        >
+                          {check.label}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
               {pickerItems.length === 0 && (
-                <div className="py-6 text-center text-[12px] text-[#636E80]">No assets matched</div>
+                <div className="py-6 text-center text-[12px] text-[#636E80]">No tokens found</div>
               )}
             </div>
           </div>

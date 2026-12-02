@@ -1,6 +1,9 @@
 import type {
+  ChartTimeframe,
+  GuardrailSettings,
   LiquidityCliffPoint,
   MathFormulaStep,
+  OhlcvPoint,
   ParityAssetDetail,
   ParityAssetSummary,
   ParityIssuerQuote,
@@ -17,7 +20,6 @@ import {
   inferDexFeeBps,
   roundTo,
 } from '@shared/math';
-import type { GuardrailSettings } from '@shared/types';
 import {
   cgFetch,
   type CgIncludedEntity,
@@ -413,6 +415,68 @@ export function parseNum(val: string | number | null | undefined): number {
   return 0;
 }
 
+export function normalizeChartTimeframe(raw?: string | null): ChartTimeframe {
+  if (raw === '15m' || raw === '1H' || raw === '4H' || raw === '1D') {
+    return raw;
+  }
+  return '1H';
+}
+
+function buildOhlcvPath(poolAddress: string, timeframe: ChartTimeframe): string {
+  const safePool = encodeURIComponent(poolAddress);
+  switch (timeframe) {
+    case '15m':
+      return `/onchain/networks/solana/pools/${safePool}/ohlcv/minute?aggregate=15&limit=96&include_empty_intervals=true`;
+    case '4H':
+      return `/onchain/networks/solana/pools/${safePool}/ohlcv/hour?aggregate=4&limit=84&include_empty_intervals=true`;
+    case '1D':
+      return `/onchain/networks/solana/pools/${safePool}/ohlcv/day?aggregate=1&limit=60&include_empty_intervals=true`;
+    case '1H':
+    default:
+      return `/onchain/networks/solana/pools/${safePool}/ohlcv/hour?aggregate=1&limit=72&include_empty_intervals=true`;
+  }
+}
+
+export async function fetchPoolOhlcv(params: {
+  apiKey: string;
+  poolAddress: string;
+  timeframe: ChartTimeframe;
+  refPriceUsd?: number;
+  intradaySeries?: Array<{ ts: number; price: number }>;
+}): Promise<OhlcvPoint[]> {
+  const { apiKey, poolAddress, timeframe, refPriceUsd = 0, intradaySeries = [] } = params;
+  const ohlcvResp = await cgFetch<CgOhlcvResponse>(buildOhlcvPath(poolAddress, timeframe), {
+    apiKey,
+    ttlSeconds: timeframe === '15m' ? 20 : 45,
+  }).catch(() => null);
+
+  const rawOhlcv = ohlcvResp?.data?.attributes?.ohlcv_list ?? [];
+  const sortedOhlcv = [...rawOhlcv].sort((a, b) => a[0] - b[0]);
+
+  return sortedOhlcv.map(([ts, open, high, low, close, volumeUsd]) => {
+    let matchedRef: number | undefined;
+    if (intradaySeries.length > 0) {
+      let bestDist = Infinity;
+      for (const pt of intradaySeries) {
+        const dist = Math.abs(pt.ts - ts);
+        if (dist < bestDist && dist <= 86400 * 3) {
+          bestDist = dist;
+          matchedRef = pt.price;
+        }
+      }
+    }
+    return {
+      ts,
+      open,
+      high,
+      low,
+      close,
+      volumeUsd,
+      refPriceUsd: matchedRef ?? (refPriceUsd > 0 ? refPriceUsd : undefined),
+    };
+  });
+}
+
 export function normalizePools(
   pools: CgPoolResource[],
   included: CgIncludedEntity[] | undefined,
@@ -620,8 +684,9 @@ export async function buildRwaDetail(params: {
   selectedMint?: string;
   clipUsd: number;
   settings: GuardrailSettings;
+  timeframe?: ChartTimeframe;
 }): Promise<ParityAssetDetail | null> {
-  const { apiKey, idOrMint, clipUsd, settings } = params;
+  const { apiKey, idOrMint, clipUsd, settings, timeframe = '1H' } = params;
   const fromMint = MINT_TO_RWA_ID.get(idOrMint);
   const rwaId = fromMint?.rwaId ?? idOrMint;
   const curated = CURATED_SOLANA_RWAS.find((c) => c.id === rwaId);
@@ -732,7 +797,7 @@ export async function buildRwaDetail(params: {
   const activeIssuer = issuers.find((i) => i.mint === targetMint) ?? bestIssuer;
   const activePool = activeIssuer.pools[0] ?? null;
 
-  const [tokenInfo, topHolders, ohlcvResp, jupMidQuote, jupLargeQuote] = await Promise.all([
+  const [tokenInfo, topHolders, ohlcv, jupMidQuote, jupLargeQuote] = await Promise.all([
     cgFetch<CgTokenInfoResponse>(`/onchain/networks/solana/tokens/${activeIssuer.mint}/info`, {
       apiKey,
       ttlSeconds: 45,
@@ -742,11 +807,14 @@ export async function buildRwaDetail(params: {
       { apiKey, ttlSeconds: 60 }
     ).catch(() => null),
     activePool
-      ? cgFetch<CgOhlcvResponse>(
-          `/onchain/networks/solana/pools/${activePool.poolAddress}/ohlcv/hour?limit=72&include_empty_intervals=true`,
-          { apiKey, ttlSeconds: 30 }
-        ).catch(() => null)
-      : Promise.resolve(null),
+      ? fetchPoolOhlcv({
+          apiKey,
+          poolAddress: activePool.poolAddress,
+          timeframe,
+          refPriceUsd: refPrice,
+          intradaySeries: refQuote.intradaySeries,
+        })
+      : Promise.resolve([]),
     fetchJupiterQuote({
       inputMint: USDC_MINT,
       outputMint: activeIssuer.mint,
@@ -767,33 +835,6 @@ export async function buildRwaDetail(params: {
       ? holdersList.slice(0, 10).reduce((s, h) => s + parseNum(h.percentage), 0)
       : tokenInfo?.data?.attributes?.holders?.distribution_percentage?.top_10 ?? null;
   const top10HolderPct = top10PctRaw !== null ? roundTo(top10PctRaw, 1) : null;
-
-  const rawOhlcv = ohlcvResp?.data?.attributes?.ohlcv_list ?? [];
-  const sortedOhlcv = [...rawOhlcv].sort((a, b) => a[0] - b[0]);
-  const refSeries = refQuote.intradaySeries;
-
-  const ohlcv = sortedOhlcv.map(([ts, open, high, low, close, volumeUsd]) => {
-    let matchedRef: number | undefined;
-    if (refSeries.length > 0) {
-      let bestDist = Infinity;
-      for (const pt of refSeries) {
-        const dist = Math.abs(pt.ts - ts);
-        if (dist < bestDist && dist <= 86400 * 3) {
-          bestDist = dist;
-          matchedRef = pt.price;
-        }
-      }
-    }
-    return {
-      ts,
-      open,
-      high,
-      low,
-      close,
-      volumeUsd,
-      refPriceUsd: matchedRef ?? (refPrice > 0 ? refPrice : undefined),
-    };
-  });
 
   const feeBps = activePool?.feeBps ?? 25;
   const liveQuotes: Record<number, number> = {};
@@ -1063,8 +1104,9 @@ export async function buildCryptoAssetDetail(params: {
   mint: string;
   clipUsd: number;
   settings: GuardrailSettings;
+  timeframe?: ChartTimeframe;
 }): Promise<ParityAssetDetail | null> {
-  const { apiKey, mint, clipUsd, settings } = params;
+  const { apiKey, mint, clipUsd, settings, timeframe = '1H' } = params;
 
   const [poolsResp, tokenInfo, topHolders] = await Promise.all([
     cgFetch<CgPoolsResponse>(
@@ -1121,11 +1163,13 @@ export async function buildCryptoAssetDetail(params: {
   const symbol = (infoAttr?.symbol ?? bestPool.pairName.split('/')[0]?.trim() ?? 'TOKEN').toUpperCase();
   const name = infoAttr?.name ?? symbol;
 
-  const [ohlcvResp, jupQuote] = await Promise.all([
-    cgFetch<CgOhlcvResponse>(
-      `/onchain/networks/solana/pools/${bestPool.poolAddress}/ohlcv/hour?limit=72&include_empty_intervals=true`,
-      { apiKey, ttlSeconds: 30 }
-    ).catch(() => null),
+  const [ohlcv, jupQuote] = await Promise.all([
+    fetchPoolOhlcv({
+      apiKey,
+      poolAddress: bestPool.poolAddress,
+      timeframe,
+      refPriceUsd: refPrice,
+    }),
     fetchJupiterQuote({
       inputMint: USDC_MINT,
       outputMint: mint,
@@ -1140,19 +1184,6 @@ export async function buildCryptoAssetDetail(params: {
       ? holdersList.slice(0, 10).reduce((s, h) => s + parseNum(h.percentage), 0)
       : infoAttr?.holders?.distribution_percentage?.top_10 ?? null;
   const top10HolderPct = top10PctRaw !== null ? roundTo(top10PctRaw, 1) : null;
-
-  const rawOhlcv = ohlcvResp?.data?.attributes?.ohlcv_list ?? [];
-  const ohlcv = [...rawOhlcv]
-    .sort((a, b) => a[0] - b[0])
-    .map(([ts, open, high, low, close, volumeUsd]) => ({
-      ts,
-      open,
-      high,
-      low,
-      close,
-      volumeUsd,
-      refPriceUsd: refPrice > 0 ? refPrice : undefined,
-    }));
 
   const impactBps = jupQuote
     ? roundTo(Math.abs(parseNum(jupQuote.priceImpactPct)) * 10000, 1)

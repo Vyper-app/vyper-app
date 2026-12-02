@@ -124,7 +124,7 @@ export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Lightning size={18} weight="duotone" className="text-[#3B82F6]" />
-            <h3 className="text-[15px] font-semibold text-[#F4F6FA]">Guarded Solana Blink</h3>
+            <h3 className="text-[15px] font-semibold text-[#F4F6FA]">Share Swap Link (Blink)</h3>
           </div>
           <button
             type="button"
@@ -139,7 +139,7 @@ export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
         <div className="rounded-2xl shade-elevated p-4 space-y-3">
           {loading ? (
             <div className="py-8 text-center text-[12px] text-[#636E80]">
-              Verifying live action endpoint
+              Loading swap link preview
             </div>
           ) : meta ? (
             <>
@@ -166,7 +166,7 @@ export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
               ) : (
                 <div className="px-3 py-2 rounded-xl status-pill-pass text-[11px] font-medium flex items-center gap-1.5">
                   <ShieldCheck size={14} weight="duotone" />
-                  <span>Verified at signing time before transaction build</span>
+                  <span>Price protection active before signing</span>
                 </div>
               )}
 

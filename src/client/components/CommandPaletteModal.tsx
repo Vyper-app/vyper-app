@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { MagnifyingGlass, ShieldCheck, Wallet, X } from '@phosphor-icons/react';
+import { MagnifyingGlass, Wallet, X } from '@phosphor-icons/react';
 import type { ParityAssetSummary } from '@shared/types';
 import { searchAssets } from '../lib/api';
-import { fmtBps, fmtPrice, isSpreadHealthy, shortAddr } from '../lib/format';
+import { fmtPct, fmtPrice, fmtPriceCheck, shortAddr } from '../lib/format';
 import { TokenAvatar } from './BrandMarks';
 
 interface CommandPaletteModalProps {
@@ -156,16 +156,24 @@ export function CommandPaletteModal({
 
           <div className="flex items-center justify-between px-1 pt-0.5">
             <span className="text-[11px] font-medium text-[#636E80]">
-              {trimmed ? 'Matching Markets' : 'Parity & Trending Markets'}
+              {trimmed ? 'Matching Markets' : 'Popular Markets'}
             </span>
-            {searching && <span className="text-[11px] text-[#3B82F6]">Searching CoinGecko</span>}
+            {searching && <span className="text-[11px] text-[#3B82F6]">Searching...</span>}
           </div>
 
           {combined.length > 0 ? (
             <div className="space-y-1.5">
               {combined.map((item) => {
                 const spot = item.bestIssuer.priceUsd;
-                const healthy = isSpreadHealthy(item.spreadBps, 50, 'buy');
+                const priceCheck = fmtPriceCheck(item.spreadBps, 50, 'buy');
+                const categoryLabel =
+                  item.assetType === 'stock'
+                    ? 'Tokenized Stock'
+                    : item.assetType === 'etf'
+                      ? 'ETF'
+                      : item.assetType === 'commodity'
+                        ? 'Gold'
+                        : 'Solana Token';
                 return (
                   <button
                     key={`${item.id}_${item.bestIssuer.mint}`}
@@ -186,7 +194,7 @@ export function CommandPaletteModal({
                           <span className="text-[11px] text-[#636E80] truncate">{item.name}</span>
                         </div>
                         <div className="text-[11px] text-[#636E80] truncate">
-                          {item.kind === 'rwa' ? 'Tokenized RWA' : 'Solana Token'}
+                          {categoryLabel}
                         </div>
                       </div>
                     </div>
@@ -197,16 +205,19 @@ export function CommandPaletteModal({
                       </div>
                       {item.kind === 'rwa' ? (
                         <div
-                          className={`text-[10px] font-mono-num ${
-                            healthy ? 'text-[#22C55E]' : 'text-[#F87171]'
+                          className={`text-[10px] font-medium ${
+                            priceCheck.healthy ? 'text-[#22C55E]' : 'text-[#F87171]'
                           }`}
                         >
-                          {fmtBps(item.spreadBps)}
+                          {priceCheck.label}
                         </div>
                       ) : (
-                        <div className="text-[10px] text-[#98A2B3] inline-flex items-center gap-1 justify-end">
-                          <ShieldCheck size={11} className="text-[#3B82F6]" />
-                          <span>Inspect</span>
+                        <div
+                          className={`text-[10px] font-mono-num ${
+                            item.priceChange24hPct >= 0 ? 'text-[#22C55E]' : 'text-[#F87171]'
+                          }`}
+                        >
+                          {fmtPct(item.priceChange24hPct)}
                         </div>
                       )}
                     </div>
@@ -216,7 +227,7 @@ export function CommandPaletteModal({
             </div>
           ) : (
             <div className="py-8 text-center text-[12px] text-[#636E80]">
-              {searching ? 'Searching CoinGecko pools...' : 'No matching Solana markets found'}
+              {searching ? 'Searching markets...' : 'No matching tokens found'}
             </div>
           )}
         </div>

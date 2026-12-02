@@ -111,6 +111,7 @@ export async function verifyCalloutOnchainProof(
 }
 
 const CALLOUTS_CACHE_KEY = 'https://vyper.internal/signed-callouts';
+const CALLOUTS_KV_KEY = 'signed-callouts:v1';
 
 export function buildCanonicalCalloutMessage(p: Omit<SignedCalloutPayload, 'signature'>): string {
   return [
@@ -152,11 +153,24 @@ export async function verifyCalloutSignature(payload: SignedCalloutPayload): Pro
 
 let memorySignedCallouts: SignedCalloutPayload[] = [];
 
-export async function saveSignedCallout(payload: SignedCalloutPayload): Promise<void> {
-  memorySignedCallouts = [
-    payload,
-    ...memorySignedCallouts.filter((x) => x.signature !== payload.signature),
-  ].slice(0, 25);
+export async function saveSignedCallout(
+  payload: SignedCalloutPayload,
+  kv?: KVNamespace
+): Promise<void> {
+  const existing = await readStoredSignedCallouts(kv);
+  const merged = [payload, ...existing.filter((x) => x.signature !== payload.signature)].slice(
+    0,
+    50
+  );
+  memorySignedCallouts = merged;
+
+  if (kv) {
+    try {
+      await kv.put(CALLOUTS_KV_KEY, JSON.stringify(merged));
+    } catch {
+      // Fall back cleanly if KV write fails
+    }
+  }
 
   const cacheStorage =
     typeof caches !== 'undefined' && 'default' in caches
@@ -166,12 +180,6 @@ export async function saveSignedCallout(payload: SignedCalloutPayload): Promise<
   if (!cacheStorage) return;
 
   try {
-    const existing = await readStoredSignedCallouts();
-    const merged = [payload, ...existing.filter((x) => x.signature !== payload.signature)].slice(
-      0,
-      25
-    );
-    memorySignedCallouts = merged;
     await cacheStorage.put(
       new Request(CALLOUTS_CACHE_KEY),
       new Response(JSON.stringify(merged), {
@@ -183,7 +191,17 @@ export async function saveSignedCallout(payload: SignedCalloutPayload): Promise<
   }
 }
 
-async function readStoredSignedCallouts(): Promise<SignedCalloutPayload[]> {
+async function readStoredSignedCallouts(kv?: KVNamespace): Promise<SignedCalloutPayload[]> {
+  let kvList: SignedCalloutPayload[] = [];
+  if (kv) {
+    try {
+      const parsed = (await kv.get(CALLOUTS_KV_KEY, 'json')) as SignedCalloutPayload[] | null;
+      if (Array.isArray(parsed)) kvList = parsed;
+    } catch {
+      // Fall back to cache / isolate memory
+    }
+  }
+
   const cacheStorage =
     typeof caches !== 'undefined' && 'default' in caches
       ? (caches as unknown as { default: Cache }).default
@@ -203,7 +221,7 @@ async function readStoredSignedCallouts(): Promise<SignedCalloutPayload[]> {
   }
 
   const bySig = new Map<string, SignedCalloutPayload>();
-  for (const item of [...memorySignedCallouts, ...cachedList]) {
+  for (const item of [...kvList, ...memorySignedCallouts, ...cachedList]) {
     if (item?.signature && !bySig.has(item.signature)) {
       bySig.set(item.signature, item);
     }
@@ -211,7 +229,7 @@ async function readStoredSignedCallouts(): Promise<SignedCalloutPayload[]> {
 
   return Array.from(bySig.values())
     .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
-    .slice(0, 25);
+    .slice(0, 50);
 }
 
 function shortAddr(addr: string): string {
@@ -223,7 +241,8 @@ const CALLOUT_RWA_IDS = ['nvidia', 'tesla', 'spdr-s-p-500-etf-trust', 'gold'] as
 
 export async function buildCalloutsAndTicker(
   apiKey: string,
-  originUrl = ''
+  originUrl = '',
+  kv?: KVNamespace
 ): Promise<{ callouts: SocialCallout[]; ticker: LiveTickerEvent[] }> {
   const [rwaMarketsList, trendingResp, storedSigned] = await Promise.all([
     cgFetch<CgRwaMarket[]>('/rwas/markets?per_page=25&page=1', {
@@ -250,7 +269,7 @@ export async function buildCalloutsAndTicker(
       );
       return { data: [], included: [] } as CgPoolsResponse;
     }),
-    readStoredSignedCallouts(),
+    readStoredSignedCallouts(kv),
   ]);
 
   const marketById = new Map(rwaMarketsList.map((m) => [m.id, m]));
@@ -512,7 +531,7 @@ export async function buildCalloutsAndTicker(
       liquidityUsd,
       top10HolderPct: null,
       guardStatus: verdict.status,
-      guardReasonLabel: verdict.status === 'PASS' ? 'Parity OK' : verdict.reasons[0]?.label ?? 'Guard Blocked',
+      guardReasonLabel: verdict.status === 'PASS' ? 'Fair Price' : verdict.reasons[0]?.label ?? 'Price Warning',
       verifiedProof: s.verifiedProof ?? 'verified_holding',
       verifiedPositionUsd: s.verifiedPositionUsd ?? s.tradeSizeUsd,
       betterIssuerSymbol: null,
@@ -555,10 +574,10 @@ export async function buildCalloutsAndTicker(
 
       const reasonLabel =
         verdict.status === 'PASS'
-          ? 'Parity OK'
+          ? 'Fair Price'
           : verdict.suggestedIssuerSymbol
             ? `Use ${verdict.suggestedIssuerSymbol}`
-            : verdict.reasons[0]?.label ?? 'Guard Blocked';
+            : verdict.reasons[0]?.label ?? 'Price Warning';
 
       callouts.push({
         id: tr.id,

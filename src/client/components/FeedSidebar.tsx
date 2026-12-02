@@ -5,6 +5,10 @@ import { CalloutsTab } from './CalloutsTab';
 interface FeedSidebarProps {
   callouts: SocialCallout[];
   loading: boolean;
+  followedTraders: string[];
+  isFollowing: (address: string) => boolean;
+  onToggleFollow: (address: string) => void;
+  onInspectTrader: (address: string, label: string) => void;
   onGuardedCopy: (callout: SocialCallout) => void;
   onInspectAsset: (callout: SocialCallout) => void;
   onOpenPostModal: () => void;
@@ -17,6 +21,10 @@ interface FeedSidebarProps {
 export function FeedSidebar({
   callouts,
   loading,
+  followedTraders,
+  isFollowing,
+  onToggleFollow,
+  onInspectTrader,
   onGuardedCopy,
   onInspectAsset,
   onOpenPostModal,
@@ -43,6 +51,10 @@ export function FeedSidebar({
         <CalloutsTab
           callouts={callouts}
           loading={loading}
+          followedTraders={followedTraders}
+          isFollowing={isFollowing}
+          onToggleFollow={onToggleFollow}
+          onInspectTrader={onInspectTrader}
           onGuardedCopy={onGuardedCopy}
           onInspectAsset={onInspectAsset}
           onOpenPostModal={onOpenPostModal}
@@ -121,6 +133,10 @@ export function FeedSidebar({
         <CalloutsTab
           callouts={callouts}
           loading={loading}
+          followedTraders={followedTraders}
+          isFollowing={isFollowing}
+          onToggleFollow={onToggleFollow}
+          onInspectTrader={onInspectTrader}
           onGuardedCopy={onGuardedCopy}
           onInspectAsset={onInspectAsset}
           onOpenPostModal={onOpenPostModal}

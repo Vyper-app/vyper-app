@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
   DEFAULT_GUARDRAIL_SETTINGS,
-  type AuditedSwap,
+  type ChartTimeframe,
   type GuardrailSettings,
   type LiveTickerEvent,
+  type OhlcvPoint,
   type ParityAssetDetail,
   type ParityAssetSummary,
+  type PayCurrency,
   type SocialCallout,
   type WalletAuditResponse,
   type WalletHolding,
@@ -17,10 +19,15 @@ import {
   fetchAssetDetail,
   fetchCalloutsAndTicker,
   fetchParityMarkets,
+  fetchPoolChart,
+  fetchSolPrice,
   fetchTrendingCrypto,
   fetchWalletAudit,
   fetchWalletPortfolio,
 } from './lib/api';
+import { useFollowedTraders } from './lib/useFollowedTraders';
+import { useWalletBalances } from './lib/useWalletBalances';
+import { useWatchlist } from './lib/useWatchlist';
 import { BlinkModal } from './components/BlinkModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { FeedSidebar } from './components/FeedSidebar';
@@ -33,7 +40,6 @@ import { PostCalloutModal } from './components/PostCalloutModal';
 import { RightSidebar } from './components/RightSidebar';
 import { WalletConnectModal } from './components/WalletConnectModal';
 import { WalletProviderShell } from './components/WalletProviderShell';
-import { AuditView } from './views/AuditView';
 import { ExploreView } from './views/ExploreView';
 import { TerminalView } from './views/TerminalView';
 import { WalletView } from './views/WalletView';
@@ -50,10 +56,14 @@ function VyperWorkspace() {
   const { publicKey: connectedPublicKey, connected, wallet: connectedWallet } = useWallet();
   const prevConnectedAddrRef = useRef<string | null>(null);
   const lastFetchedAddrRef = useRef<string | null>(null);
+  const manualWrapperOverrideRef = useRef(false);
   const [walletRefreshNonce, setWalletRefreshNonce] = useState(0);
 
   const [activeAddress, setActiveAddress] = useState(DEMO_WALLETS[0].address);
   const [activeLabel, setActiveLabel] = useState<string | null>(DEMO_WALLETS[0].label);
+
+  const { watchedIds, isWatched, toggleWatch } = useWatchlist();
+  const { followed, isFollowing, toggleFollow } = useFollowedTraders();
 
   useEffect(() => {
     const addr = connected && connectedPublicKey ? connectedPublicKey.toBase58() : null;
@@ -72,17 +82,23 @@ function VyperWorkspace() {
   );
   const [clipUsd, setClipUsd] = useState(1000);
   const [swapDirection, setSwapDirection] = useState<'buy' | 'sell'>('buy');
+  const [payCurrency, setPayCurrency] = useState<PayCurrency>('USDC');
+  const [solPriceUsd, setSolPriceUsd] = useState(150);
   const [settings, setSettings] = useState<GuardrailSettings>(DEFAULT_GUARDRAIL_SETTINGS);
 
   const [detail, setDetail] = useState<ParityAssetDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(true);
+  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>('1H');
+  const chartTimeframeRef = useRef<ChartTimeframe>('1H');
+  chartTimeframeRef.current = chartTimeframe;
+  const [chartOhlcv, setChartOhlcv] = useState<OhlcvPoint[] | null>(null);
+  const [chartLoading, setChartLoading] = useState(false);
 
   const [portfolio, setPortfolio] = useState<WalletPortfolioResponse | null>(null);
   const [portfolioLoading, setPortfolioLoading] = useState(true);
 
   const [audit, setAudit] = useState<WalletAuditResponse | null>(null);
   const [auditLoading, setAuditLoading] = useState(true);
-  const [selectedSwap, setSelectedSwap] = useState<AuditedSwap | null>(null);
 
   const [callouts, setCallouts] = useState<SocialCallout[]>([]);
   const [ticker, setTicker] = useState<LiveTickerEvent[]>([]);
@@ -90,6 +106,11 @@ function VyperWorkspace() {
 
   const [blinkModalUrl, setBlinkModalUrl] = useState<string | null>(null);
   const [postModalOpen, setPostModalOpen] = useState(false);
+
+  const connectedAddress = connected && connectedPublicKey ? connectedPublicKey.toBase58() : null;
+  const connectedPortfolio =
+    connectedAddress && portfolio?.address === connectedAddress ? portfolio : null;
+  const walletBalances = useWalletBalances(selectedMint, connectedPortfolio);
 
   const refreshCallouts = useCallback(async () => {
     setCalloutsLoading(true);
@@ -124,10 +145,23 @@ function VyperWorkspace() {
       .then((items) => setCryptoMarkets(items))
       .catch(() => {});
 
+    fetchSolPrice()
+      .then((price) => setSolPriceUsd(price))
+      .catch(() => {});
+
     refreshCallouts();
-    const timer = setInterval(refreshCallouts, 30000);
+    const timer = setInterval(() => {
+      refreshCallouts();
+      fetchSolPrice()
+        .then((price) => setSolPriceUsd(price))
+        .catch(() => {});
+    }, 30000);
     return () => clearInterval(timer);
   }, [refreshCallouts]);
+
+  useEffect(() => {
+    setChartOhlcv(null);
+  }, [selectedAssetId, selectedMint]);
 
   useEffect(() => {
     let cancelled = false;
@@ -137,9 +171,20 @@ function VyperWorkspace() {
       mint: selectedMint,
       clipUsd,
       settings,
+      timeframe: chartTimeframeRef.current,
     })
       .then((res) => {
-        if (!cancelled) setDetail(res);
+        if (!cancelled) {
+          setDetail(res);
+          if (
+            !manualWrapperOverrideRef.current &&
+            swapDirection === 'buy' &&
+            res.asset.kind === 'rwa' &&
+            res.asset.bestIssuer.mint !== selectedMint
+          ) {
+            setSelectedMint(res.asset.bestIssuer.mint);
+          }
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -148,7 +193,7 @@ function VyperWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [selectedAssetId, selectedMint, clipUsd, settings]);
+  }, [selectedAssetId, selectedMint, clipUsd, settings, swapDirection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,7 +205,6 @@ function VyperWorkspace() {
     }
     setPortfolioLoading(true);
     setAuditLoading(true);
-    setSelectedSwap(null);
 
     fetchWalletPortfolio(activeAddress)
       .then((p) => {
@@ -175,10 +219,7 @@ function VyperWorkspace() {
 
     fetchWalletAudit(activeAddress)
       .then((a) => {
-        if (!cancelled) {
-          setAudit(a);
-          if (a.swaps.length > 0) setSelectedSwap(a.swaps[0]);
-        }
+        if (!cancelled) setAudit(a);
       })
       .catch(() => {
         if (!cancelled) setAudit(null);
@@ -192,49 +233,68 @@ function VyperWorkspace() {
     };
   }, [activeAddress, walletRefreshNonce]);
 
-  const openAssetTerminal = (assetId: string, mint: string) => {
+  const handleChangeTimeframe = useCallback(
+    async (tf: ChartTimeframe) => {
+      setChartTimeframe(tf);
+      const poolAddr = detail?.selectedPool?.poolAddress;
+      if (!poolAddr) return;
+      setChartLoading(true);
+      try {
+        const series = await fetchPoolChart(poolAddr, tf, detail?.asset.referencePriceUsd);
+        setChartOhlcv(series);
+      } catch {
+        // Keep current series on transient fetch error
+      } finally {
+        setChartLoading(false);
+      }
+    },
+    [detail?.selectedPool?.poolAddress, detail?.asset.referencePriceUsd],
+  );
+
+  const openAssetTerminal = (assetId: string, mint: string, manualOverride = false) => {
+    manualWrapperOverrideRef.current = manualOverride;
     setSelectedAssetId(assetId);
     setSelectedMint(mint);
     setActiveView('terminal');
   };
 
   const handleSelectHolding = (holding: WalletHolding) => {
-    openAssetTerminal(holding.rwaId ?? holding.mint, holding.mint);
+    openAssetTerminal(holding.rwaId ?? holding.mint, holding.mint, true);
   };
 
   const handleQuickSwapHolding = (holding: WalletHolding) => {
+    manualWrapperOverrideRef.current = true;
     setSelectedAssetId(holding.rwaId ?? holding.mint);
     setSelectedMint(holding.mint);
     setSwapDirection('sell');
-    setClipUsd(Math.max(50, Math.min(25000, Math.round(holding.valueUsd || 500))));
+    setClipUsd(Math.max(10, Math.min(25000, Math.round(holding.valueUsd || 500))));
     setRightCollapsed(false);
     setActiveView('terminal');
   };
 
   const handleGuardedCopy = (callout: SocialCallout) => {
     const targetMint = callout.betterIssuerMint ?? callout.mint;
+    manualWrapperOverrideRef.current = false;
     setSelectedAssetId(callout.assetId);
     setSelectedMint(targetMint);
     setSwapDirection(callout.direction);
-    setClipUsd(Math.max(100, Math.min(10000, Math.round(callout.tradeSizeUsd || 500))));
+    setClipUsd(Math.max(50, Math.min(10000, Math.round(callout.tradeSizeUsd || 500))));
     setRightCollapsed(false);
     setActiveView('terminal');
   };
 
   const handleInspectCallout = (callout: SocialCallout) => {
-    openAssetTerminal(callout.assetId, callout.mint);
+    openAssetTerminal(callout.assetId, callout.betterIssuerMint ?? callout.mint, false);
   };
 
   const handleTickerClick = (ev: LiveTickerEvent) => {
-    openAssetTerminal(ev.assetId, ev.mint);
+    openAssetTerminal(ev.assetId, ev.mint, false);
   };
 
-  const handleTradeGuardedFromAudit = (mint: string) => {
-    setSelectedAssetId(mint);
-    setSelectedMint(mint);
-    setSwapDirection('buy');
-    setRightCollapsed(false);
-    setActiveView('terminal');
+  const handleInspectTrader = (address: string, label: string) => {
+    setActiveAddress(address);
+    setActiveLabel(label);
+    setActiveView('wallet');
   };
 
   const handleToggleFeed = () => {
@@ -283,11 +343,15 @@ function VyperWorkspace() {
 
         {/* Middle Multi-Column Workspace */}
         <div className="flex-1 flex overflow-hidden min-h-0 relative">
-          {/* Column 2: Collapsible Live Social Callouts Drawer + Slim Reopen Rail (Desktop XL) */}
+          {/* Column 2: Collapsible Live Social Callouts Drawer (Desktop XL) */}
           {activeView !== 'feed' && (
             <FeedSidebar
               callouts={callouts}
               loading={calloutsLoading}
+              followedTraders={followed}
+              isFollowing={isFollowing}
+              onToggleFollow={toggleFollow}
+              onInspectTrader={handleInspectTrader}
               onGuardedCopy={handleGuardedCopy}
               onInspectAsset={handleInspectCallout}
               onOpenPostModal={() => setPostModalOpen(true)}
@@ -297,14 +361,17 @@ function VyperWorkspace() {
             />
           )}
 
-          {/* Column 3: Center Edge-to-Edge Scrollable Workstation */}
+          {/* Column 3: Center Edge-to-Edge Scrollable View */}
           <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-x-hidden overflow-y-auto bg-[#090B0E]">
             {activeView === 'explore' && (
               <ExploreView
                 rwaMarkets={rwaMarkets}
                 cryptoMarkets={cryptoMarkets}
                 settings={settings}
-                onSelectAsset={openAssetTerminal}
+                watchedIds={watchedIds}
+                isWatched={isWatched}
+                onToggleWatch={toggleWatch}
+                onSelectAsset={(assetId, mint) => openAssetTerminal(assetId, mint, false)}
                 onOpenSearch={() => setCommandPaletteOpen(true)}
               />
             )}
@@ -318,6 +385,12 @@ function VyperWorkspace() {
                 selectedMint={selectedMint}
                 direction={swapDirection}
                 settings={settings}
+                timeframe={chartTimeframe}
+                chartOhlcv={chartOhlcv}
+                chartLoading={chartLoading}
+                isWatched={isWatched}
+                onToggleWatch={toggleWatch}
+                onChangeTimeframe={(tf) => void handleChangeTimeframe(tf)}
                 onSelectAsset={openAssetTerminal}
                 onBackExplore={() => setActiveView('explore')}
               />
@@ -329,21 +402,15 @@ function VyperWorkspace() {
                 activeLabel={activeLabel}
                 portfolio={portfolio}
                 loading={portfolioLoading}
+                audit={audit}
+                auditLoading={auditLoading}
                 selectedMint={selectedMint}
+                isFollowing={isFollowing(activeAddress)}
+                onToggleFollow={() => toggleFollow(activeAddress)}
                 onSelectHolding={handleSelectHolding}
                 onQuickSwap={handleQuickSwapHolding}
+                onSelectActivityMint={(mint) => openAssetTerminal(mint, mint, true)}
                 onOpenTerminal={() => setActiveView('terminal')}
-                onOpenAudit={() => setActiveView('audit')}
-              />
-            )}
-
-            {activeView === 'audit' && (
-              <AuditView
-                audit={audit}
-                loading={auditLoading}
-                selectedSwap={selectedSwap}
-                onSelectSwap={setSelectedSwap}
-                onTradeGuarded={handleTradeGuardedFromAudit}
               />
             )}
 
@@ -352,6 +419,10 @@ function VyperWorkspace() {
                 isMobileView
                 callouts={callouts}
                 loading={calloutsLoading}
+                followedTraders={followed}
+                isFollowing={isFollowing}
+                onToggleFollow={toggleFollow}
+                onInspectTrader={handleInspectTrader}
                 onGuardedCopy={handleGuardedCopy}
                 onInspectAsset={handleInspectCallout}
                 onOpenPostModal={() => setPostModalOpen(true)}
@@ -362,7 +433,7 @@ function VyperWorkspace() {
             <div className="h-20 lg:hidden shrink-0" aria-hidden="true" />
           </main>
 
-          {/* Column 4: Contextual Guarded Swap Ticket (Desktop LG+, Terminal Only) */}
+          {/* Column 4: Contextual Buy/Sell Ticket (Desktop LG+, Trade Only) */}
           {activeView === 'terminal' && (
             <RightSidebar
               collapsed={rightCollapsed}
@@ -374,10 +445,15 @@ function VyperWorkspace() {
               selectedMint={selectedMint}
               clipUsd={clipUsd}
               direction={swapDirection}
+              payCurrency={payCurrency}
+              solPriceUsd={solPriceUsd}
+              walletBalances={walletBalances}
               settings={settings}
               onChangeClipUsd={setClipUsd}
               onChangeDirection={setSwapDirection}
+              onChangePayCurrency={setPayCurrency}
               onSelectAsset={(assetId, mint) => {
+                manualWrapperOverrideRef.current = false;
                 setSelectedAssetId(assetId);
                 setSelectedMint(mint);
               }}
@@ -403,7 +479,7 @@ function VyperWorkspace() {
         onOpenSearch={() => setCommandPaletteOpen(true)}
       />
 
-      {/* Mobile / Tablet Terminal Action Bar + Slide-Up Swap Drawer */}
+      {/* Mobile / Tablet Trade Action Bar + Slide-Up Drawer */}
       {activeView === 'terminal' && (
         <MobileTradeDock
           rwaMarkets={rwaMarkets}
@@ -413,10 +489,15 @@ function VyperWorkspace() {
           selectedMint={selectedMint}
           clipUsd={clipUsd}
           direction={swapDirection}
+          payCurrency={payCurrency}
+          solPriceUsd={solPriceUsd}
+          walletBalances={walletBalances}
           settings={settings}
           onChangeClipUsd={setClipUsd}
           onChangeDirection={setSwapDirection}
+          onChangePayCurrency={setPayCurrency}
           onSelectAsset={(assetId, mint) => {
+            manualWrapperOverrideRef.current = false;
             setSelectedAssetId(assetId);
             setSelectedMint(mint);
           }}
@@ -432,7 +513,7 @@ function VyperWorkspace() {
         rwaMarkets={rwaMarkets}
         cryptoMarkets={cryptoMarkets}
         onClose={() => setCommandPaletteOpen(false)}
-        onSelectAsset={openAssetTerminal}
+        onSelectAsset={(assetId, mint) => openAssetTerminal(assetId, mint, false)}
         onSelectWallet={(addr) => {
           setActiveAddress(addr);
           setActiveLabel('Custom Wallet');

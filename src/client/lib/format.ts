@@ -1,3 +1,5 @@
+import type { GuardrailReason } from '@shared/types';
+
 export function fmtUsd(value: number, showSign = false): string {
   if (!Number.isFinite(value)) return '$0.00';
   const abs = Math.abs(value);
@@ -38,6 +40,63 @@ export function fmtBps(value: number, showPlus = true): string {
   const rounded = Math.round(value * 10) / 10;
   if (rounded > 0 && showPlus) return `+${rounded} bps`;
   return `${rounded} bps`;
+}
+
+export function fmtSpreadPct(spreadBps: number, showPlus = true): string {
+  if (!Number.isFinite(spreadBps)) return '0.00%';
+  const pct = spreadBps / 100;
+  const abs = Math.abs(pct);
+  const formatted = abs >= 1 ? abs.toFixed(1) : abs.toFixed(2);
+  if (pct > 0.005 && showPlus) return `+${formatted}%`;
+  if (pct < -0.005) return `-${formatted}%`;
+  return '0.00%';
+}
+
+export function fmtPriceCheck(
+  spreadBps: number,
+  maxSpreadBps: number,
+  direction: 'buy' | 'sell' = 'buy'
+): { healthy: boolean; label: string } {
+  const healthy = isSpreadHealthy(spreadBps, maxSpreadBps, direction);
+  if (healthy) {
+    return { healthy: true, label: 'Fair Price' };
+  }
+  const pct = Math.abs(spreadBps / 100);
+  const num = pct >= 1 ? pct.toFixed(1) : pct.toFixed(2);
+  if (direction === 'buy') {
+    return { healthy: false, label: `+${num}% High` };
+  }
+  return { healthy: false, label: `-${num}% Low` };
+}
+
+export function fmtGuardWarning(reason: GuardrailReason): { title: string; subtitle: string } {
+  switch (reason.code) {
+    case 'SPREAD_CAP':
+      return {
+        title: 'Price Above Market',
+        subtitle: 'This token is trading above fair market price right now.',
+      };
+    case 'IMPACT_CAP':
+      return {
+        title: 'High Price Impact',
+        subtitle: 'Order size may move the price sharply. Consider a smaller amount.',
+      };
+    case 'CONCENTRATION_CAP':
+      return {
+        title: 'Concentrated Supply',
+        subtitle: 'A few wallets hold a large share of this token.',
+      };
+    case 'MIN_LIQUIDITY':
+      return {
+        title: 'Low Liquidity',
+        subtitle: 'This pool has limited liquidity for this trade size.',
+      };
+    case 'STALE_FEED':
+      return {
+        title: 'Low Recent Activity',
+        subtitle: 'Very few recent trades on this pool.',
+      };
+  }
 }
 
 export function fmtPct(value: number, showPlus = true): string {

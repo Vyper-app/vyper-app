@@ -1,12 +1,11 @@
 import { ArrowsLeftRight, ShieldCheck, Warning } from '@phosphor-icons/react';
 import type { WalletHolding, WalletPortfolioResponse } from '@shared/types';
 import {
-  fmtBps,
   fmtPct,
   fmtPrice,
+  fmtPriceCheck,
   fmtTokenAmount,
   fmtUsd,
-  isSpreadHealthy,
 } from '../lib/format';
 import { TokenAvatar } from './BrandMarks';
 
@@ -42,17 +41,18 @@ export function TokensTab({
   if (holdings.length === 0) {
     return (
       <div className="p-8 text-center space-y-1.5 hairline-b">
-        <div className="text-[13px] font-medium text-[#D0D7E2]">No SPL balances found</div>
-        <div className="text-[11px] text-[#636E80]">Select a demo wallet or connect Phantom</div>
+        <div className="text-[13px] font-medium text-[#D0D7E2]">No tokens found</div>
+        <div className="text-[11px] text-[#636E80]">Connect your wallet or pick a demo account</div>
       </div>
     );
   }
 
   const renderRow = (h: WalletHolding) => {
     const active = h.mint === selectedMint;
-    const rwaHealthy =
-      h.spreadBps !== null ? isSpreadHealthy(h.spreadBps, 50, 'buy') : true;
-    const hasRisk = !rwaHealthy || h.liquidationCostBps > 100;
+    const check =
+      h.spreadBps !== null ? fmtPriceCheck(h.spreadBps, 50, 'sell') : { healthy: true, label: 'Fair' };
+    const lowLiquidity = h.liquidityUsd > 0 && h.liquidationCostBps > 150;
+    const hasRisk = !check.healthy || lowLiquidity;
 
     return (
       <div
@@ -71,21 +71,21 @@ export function TokensTab({
               </span>
               {h.kind === 'rwa' && h.spreadBps !== null && (
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-num font-medium inline-flex items-center gap-0.5 shrink-0 ${
-                    rwaHealthy ? 'status-pill-pass' : 'status-pill-danger'
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-0.5 shrink-0 ${
+                    check.healthy ? 'status-pill-pass' : 'status-pill-danger'
                   }`}
                 >
-                  {rwaHealthy ? (
+                  {check.healthy ? (
                     <ShieldCheck size={10} weight="bold" />
                   ) : (
                     <Warning size={10} weight="bold" />
                   )}
-                  {fmtBps(h.spreadBps)}
+                  {check.label}
                 </span>
               )}
-              {h.kind === 'crypto' && h.liquidationCostBps > 100 && (
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono-num font-medium status-pill-danger shrink-0">
-                  Exit {fmtBps(h.liquidationCostBps, false)}
+              {h.kind === 'crypto' && lowLiquidity && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium status-pill-danger shrink-0">
+                  Low Liquidity
                 </span>
               )}
             </div>
@@ -111,7 +111,7 @@ export function TokensTab({
 
           <button
             type="button"
-            title="Swap token"
+            title="Sell or trade token"
             onClick={(e) => {
               e.stopPropagation();
               onQuickSwap(h);
@@ -133,9 +133,11 @@ export function TokensTab({
         <div>
           <div className="px-4 sm:px-6 py-2 bg-[#0A0D13] hairline-b flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#636E80]">
-              Tokenized Assets
+              Stocks & Gold
             </span>
-            <span className="text-[10px] font-mono-num text-[#3B82F6]">PARITY Active</span>
+            <span className="text-[10px] font-mono-num text-[#636E80]">
+              {rwaHoldings.length} assets
+            </span>
           </div>
           <div>{rwaHoldings.map(renderRow)}</div>
         </div>

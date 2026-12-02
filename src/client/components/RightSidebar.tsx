@@ -3,7 +3,9 @@ import type {
   GuardrailSettings,
   ParityAssetDetail,
   ParityAssetSummary,
+  PayCurrency,
 } from '@shared/types';
+import type { WalletBalancesState } from '../lib/useWalletBalances';
 import { SwapTab } from './SwapTab';
 
 interface RightSidebarProps {
@@ -16,9 +18,13 @@ interface RightSidebarProps {
   selectedMint: string;
   clipUsd: number;
   direction: 'buy' | 'sell';
+  payCurrency: PayCurrency;
+  solPriceUsd: number;
+  walletBalances: WalletBalancesState;
   settings: GuardrailSettings;
   onChangeClipUsd: (usd: number) => void;
   onChangeDirection: (dir: 'buy' | 'sell') => void;
+  onChangePayCurrency: (currency: PayCurrency) => void;
   onSelectAsset: (assetId: string, mint: string) => void;
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
@@ -35,9 +41,13 @@ export function RightSidebar({
   selectedMint,
   clipUsd,
   direction,
+  payCurrency,
+  solPriceUsd,
+  walletBalances,
   settings,
   onChangeClipUsd,
   onChangeDirection,
+  onChangePayCurrency,
   onSelectAsset,
   onChangeSettings,
   onOpenBlink,
@@ -61,7 +71,7 @@ export function RightSidebar({
           className="text-[11px] font-semibold tracking-wider uppercase text-[#636E80]"
           style={{ writingMode: 'vertical-rl' }}
         >
-          Swap Ticket
+          Trade
         </span>
       </aside>
     );
@@ -70,12 +80,7 @@ export function RightSidebar({
   return (
     <aside className="hidden lg:flex flex-col shrink-0 h-full w-[356px] col-sidebar-right overflow-hidden z-20">
       <div className="h-11 hairline-b px-4 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
-          <span className="text-[13px] font-semibold text-[#F4F6FA]">Guarded Swap</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium status-pill-blue">
-            PARITY
-          </span>
-        </div>
+        <span className="text-[13px] font-semibold text-[#F4F6FA]">Trade</span>
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -95,9 +100,13 @@ export function RightSidebar({
           selectedMint={selectedMint}
           clipUsd={clipUsd}
           direction={direction}
+          payCurrency={payCurrency}
+          solPriceUsd={solPriceUsd}
+          walletBalances={walletBalances}
           settings={settings}
           onChangeClipUsd={onChangeClipUsd}
           onChangeDirection={onChangeDirection}
+          onChangePayCurrency={onChangePayCurrency}
           onSelectAsset={onSelectAsset}
           onChangeSettings={onChangeSettings}
           onOpenBlink={onOpenBlink}

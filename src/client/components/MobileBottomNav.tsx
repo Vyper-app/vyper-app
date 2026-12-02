@@ -1,4 +1,4 @@
-import { Compass, MagnifyingGlass, ShieldCheck, Wallet } from '@phosphor-icons/react';
+import { ChartLineUp, Compass, MagnifyingGlass, Wallet } from '@phosphor-icons/react';
 import { VyperLogo } from './BrandMarks';
 import type { WorkspaceView } from './LeftSidebar';
 
@@ -52,14 +52,14 @@ export function MobileBottomNav({
 
       <button
         type="button"
-        aria-label="Execution Audit"
-        onClick={() => onChangeView('audit')}
+        aria-label="Trade"
+        onClick={() => onChangeView('terminal')}
         className={`relative w-12 h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-          activeView === 'audit' ? 'text-[#3B82F6] bg-[#3B82F6]/14' : 'text-[#98A2B3]'
+          activeView === 'terminal' ? 'text-[#3B82F6] bg-[#3B82F6]/14' : 'text-[#98A2B3]'
         }`}
       >
-        <ShieldCheck size={22} weight={activeView === 'audit' ? 'fill' : 'duotone'} />
-        {activeView === 'audit' && (
+        <ChartLineUp size={22} weight={activeView === 'terminal' ? 'fill' : 'duotone'} />
+        {activeView === 'terminal' && (
           <span className="absolute bottom-1 w-4 h-0.5 rounded-full bg-[#3B82F6]" />
         )}
       </button>

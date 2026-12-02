@@ -4,12 +4,11 @@ import {
   ChartLineUp,
   Compass,
   Pulse,
-  ShieldCheck,
   Wallet,
 } from '@phosphor-icons/react';
 import { VyperLogo } from './BrandMarks';
 
-export type WorkspaceView = 'explore' | 'terminal' | 'wallet' | 'audit' | 'feed';
+export type WorkspaceView = 'explore' | 'terminal' | 'wallet' | 'feed';
 
 interface LeftSidebarProps {
   activeView: WorkspaceView;
@@ -27,9 +26,8 @@ const NAV_ITEMS: Array<{
   icon: typeof Compass;
 }> = [
   { id: 'explore', label: 'Explore', icon: Compass },
-  { id: 'terminal', label: 'Parity Terminal', icon: ChartLineUp },
+  { id: 'terminal', label: 'Trade', icon: ChartLineUp },
   { id: 'wallet', label: 'Wallet', icon: Wallet },
-  { id: 'audit', label: 'Execution Audit', icon: ShieldCheck },
 ];
 
 export function LeftSidebar({
@@ -61,12 +59,7 @@ export function LeftSidebar({
         >
           <VyperLogo size={26} />
           {!collapsed && (
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[15px] font-bold tracking-tight text-[#F4F6FA]">Vyper</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wider status-pill-blue">
-                PARITY
-              </span>
-            </div>
+            <span className="text-[15px] font-bold tracking-tight text-[#F4F6FA]">Vyper</span>
           )}
         </button>
 
