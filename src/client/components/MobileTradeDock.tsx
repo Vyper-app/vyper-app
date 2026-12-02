@@ -23,6 +23,7 @@ interface MobileTradeDockProps {
   onSelectAsset: (assetId: string, mint: string) => void;
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
+  onSwapSuccess?: () => void;
 }
 
 export function MobileTradeDock({
@@ -39,6 +40,7 @@ export function MobileTradeDock({
   onSelectAsset,
   onChangeSettings,
   onOpenBlink,
+  onSwapSuccess,
 }: MobileTradeDockProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -164,6 +166,7 @@ export function MobileTradeDock({
                 onOpenBlink={onOpenBlink}
                 onOpenMobileParity={() => setDrawerOpen(false)}
                 mobileButtonLabel="View Parity Chart"
+                onSwapSuccess={onSwapSuccess}
               />
             </div>
           </div>

@@ -313,11 +313,13 @@ app.get('/api/quote', async (c) => {
   const inDecimals = direction === 'buy' ? 6 : tokenDecimals;
   const inAmountRaw = String(Math.max(1, Math.round(inAmountUi * 10 ** inDecimals)));
 
+  const jupApiKey = (c.env as Env & { JUPITER_API_KEY?: string }).JUPITER_API_KEY;
   const jup = await fetchJupiterQuote({
     inputMint,
     outputMint,
     amountRaw: inAmountRaw,
     slippageBps: settings.maxImpactBps,
+    apiKey: jupApiKey,
   });
 
   const outDecimals = direction === 'buy' ? tokenDecimals : 6;
@@ -420,9 +422,11 @@ app.post('/api/swap', async (c) => {
     );
   }
 
+  const jupApiKey = (c.env as Env & { JUPITER_API_KEY?: string }).JUPITER_API_KEY;
   const tx = await buildJupiterSwapTransaction({
     quoteResponse: body.quoteResponse,
     userPublicKey: body.userPublicKey,
+    apiKey: jupApiKey,
   });
 
   if (!tx) {
@@ -430,6 +434,92 @@ app.post('/api/swap', async (c) => {
   }
 
   return c.json(tx);
+});
+
+const ALLOWED_RPC_METHODS = new Set([
+  'getLatestBlockhash',
+  'getBalance',
+  'getAccountInfo',
+  'getMultipleAccounts',
+  'getTokenAccountBalance',
+  'getTokenAccountsByOwner',
+  'getSignatureStatuses',
+  'getTransaction',
+  'getFeeForMessage',
+  'getMinimumBalanceForRentExemption',
+  'getSlot',
+  'getBlockHeight',
+  'getEpochInfo',
+  'simulateTransaction',
+  'sendTransaction',
+  'isBlockhashValid',
+  'getRecentPrioritizationFees',
+]);
+
+app.post('/api/rpc', async (c) => {
+  const payload = (await c.req.json().catch(() => null)) as
+    | { method?: unknown }
+    | Array<{ method?: unknown }>
+    | null;
+  if (!payload || (Array.isArray(payload) && (payload.length === 0 || payload.length > 10))) {
+    return c.json({ error: 'Invalid JSON-RPC payload' }, 400);
+  }
+
+  const items = Array.isArray(payload) ? payload : [payload];
+  for (const item of items) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof item.method !== 'string' ||
+      !ALLOWED_RPC_METHODS.has(item.method)
+    ) {
+      return c.json({ error: 'RPC method not allowed' }, 403);
+    }
+  }
+
+  const configuredRpc = c.env.SOLANA_RPC_URL?.trim() || 'https://api.mainnet-beta.solana.com';
+  const rpcCandidates = Array.from(
+    new Set([configuredRpc, 'https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'])
+  );
+
+  let lastStatus = 502;
+  let lastText = JSON.stringify({ error: 'Solana RPC upstream unreachable' });
+  let lastType = 'application/json';
+
+  for (const rpcUrl of rpcCandidates) {
+    try {
+      const upstream = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const text = await upstream.text();
+      if (upstream.ok) {
+        return new Response(text, {
+          status: upstream.status,
+          headers: {
+            'Content-Type': upstream.headers.get('Content-Type') ?? 'application/json',
+          },
+        });
+      }
+      lastStatus = upstream.status;
+      lastText = text;
+      lastType = upstream.headers.get('Content-Type') ?? 'application/json';
+      if (upstream.status !== 403 && upstream.status !== 429 && upstream.status < 500) {
+        break;
+      }
+    } catch (err) {
+      lastStatus = 502;
+      lastText = JSON.stringify({
+        error: err instanceof Error ? err.message : 'Solana RPC upstream unreachable',
+      });
+    }
+  }
+
+  return new Response(lastText, {
+    status: lastStatus,
+    headers: { 'Content-Type': lastType },
+  });
 });
 
 app.get('/api/wallet/:address/portfolio', async (c) => {

@@ -5,7 +5,6 @@ import {
   MagnifyingGlass,
   PlugsConnected,
   Pulse,
-  SignOut,
   Wallet,
 } from '@phosphor-icons/react';
 import { useWallet } from '@solana/wallet-adapter-react';
@@ -13,6 +12,7 @@ import type { LiveTickerEvent } from '@shared/types';
 import { DEMO_WALLETS, type DemoWalletOption } from '../lib/api';
 import { fmtBps, fmtCompactUsd, fmtUsd, isSpreadHealthy, shortAddr } from '../lib/format';
 import { TokenAvatar, VyperLogo } from './BrandMarks';
+import { useWalletUi } from './WalletProviderShell';
 
 interface HeaderProps {
   ticker: LiveTickerEvent[];
@@ -35,34 +35,10 @@ export function Header({
   onOpenCommandPalette,
   onGoExplore,
 }: HeaderProps) {
-  const { wallets, publicKey, connected, select, connect, disconnect } = useWallet();
+  const { wallet, publicKey, connected } = useWallet();
+  const { openConnectModal } = useWalletUi();
   const [walletMenuOpen, setWalletMenuOpen] = useState(false);
-  const [connectMenuOpen, setConnectMenuOpen] = useState(false);
   const [customInput, setCustomInput] = useState('');
-  const [connectError, setConnectError] = useState<string | null>(null);
-
-  const handleWalletSelect = async (walletName: string) => {
-    setConnectError(null);
-    try {
-      const target = wallets.find((w) => w.adapter.name === walletName);
-      if (!target) return;
-      select(target.adapter.name);
-      await target.adapter.connect();
-      if (target.adapter.publicKey) {
-        onSelectAddress(target.adapter.publicKey.toBase58(), target.adapter.name);
-      }
-      setConnectMenuOpen(false);
-    } catch (err) {
-      try {
-        await connect();
-        setConnectMenuOpen(false);
-      } catch (e2) {
-        setConnectError(
-          e2 instanceof Error ? e2.message : err instanceof Error ? err.message : 'Wallet rejected',
-        );
-      }
-    }
-  };
 
   const applyCustomAddress = () => {
     const trimmed = customInput.trim();
@@ -163,10 +139,7 @@ export function Header({
         <div className="relative">
           <button
             type="button"
-            onClick={() => {
-              setWalletMenuOpen((v) => !v);
-              setConnectMenuOpen(false);
-            }}
+            onClick={() => setWalletMenuOpen((v) => !v)}
             className="h-9 px-2.5 sm:px-3 rounded-xl shade-pill flex items-center gap-2 text-[12px] font-medium text-[#D0D7E2] hover:bg-[#1D2430] transition-colors cursor-pointer"
           >
             <Wallet size={14} weight="duotone" className="text-[#3B82F6] shrink-0" />
@@ -188,6 +161,37 @@ export function Header({
                 Inspect Solana Wallet
               </div>
               <div className="space-y-1">
+                {connected && publicKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectAddress(
+                        publicKey.toBase58(),
+                        wallet?.adapter.name ?? 'Connected Wallet',
+                      );
+                      setWalletMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-left cursor-pointer ${
+                      publicKey.toBase58() === activeAddress ? 'shade-row-active' : 'shade-row'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium text-[#F4F6FA] truncate">
+                          {wallet?.adapter.name ?? 'Connected Wallet'}
+                        </div>
+                        <div className="text-[11px] font-mono-num text-[#636E80]">
+                          {shortAddr(publicKey.toBase58())}
+                        </div>
+                      </div>
+                    </div>
+                    {publicKey.toBase58() === activeAddress && (
+                      <Check size={14} className="text-[#3B82F6]" weight="bold" />
+                    )}
+                  </button>
+                )}
+
                 {DEMO_WALLETS.map((w: DemoWalletOption) => {
                   const selected = w.address === activeAddress;
                   return (
@@ -237,95 +241,30 @@ export function Header({
           )}
         </div>
 
-        <div className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            setWalletMenuOpen(false);
+            openConnectModal();
+          }}
+          className={
+            connected && publicKey
+              ? 'h-9 px-3 rounded-xl status-pill-blue flex items-center gap-2 text-[12px] font-medium cursor-pointer'
+              : 'h-9 px-3 sm:px-3.5 rounded-xl shade-btn-blue text-white text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer'
+          }
+        >
           {connected && publicKey ? (
-            <button
-              type="button"
-              onClick={() => {
-                setConnectMenuOpen((v) => !v);
-                setWalletMenuOpen(false);
-              }}
-              className="h-9 px-3 rounded-xl status-pill-blue flex items-center gap-2 text-[12px] font-medium cursor-pointer"
-            >
+            <>
               <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
               <span className="font-mono-num">{shortAddr(publicKey.toBase58())}</span>
-            </button>
+            </>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setConnectMenuOpen((v) => !v);
-                setWalletMenuOpen(false);
-              }}
-              className="h-9 px-3 sm:px-3.5 rounded-xl shade-btn-blue text-white text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
+            <>
               <PlugsConnected size={14} weight="bold" />
               <span>Connect</span>
-            </button>
+            </>
           )}
-
-          {connectMenuOpen && (
-            <div className="absolute right-0 mt-2 w-64 rounded-2xl shade-modal p-3 z-50 space-y-2">
-              <div className="text-[11px] font-medium text-[#636E80] px-1">Solana Signer</div>
-              {connected && publicKey ? (
-                <div className="space-y-2">
-                  <div className="p-2.5 rounded-xl shade-well text-[11px] font-mono-num text-[#D0D7E2] break-all">
-                    {publicKey.toBase58()}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectAddress(publicKey.toBase58(), 'Connected');
-                      setConnectMenuOpen(false);
-                    }}
-                    className="w-full h-8 rounded-xl shade-pill text-[12px] font-medium text-[#F4F6FA] hover:bg-[#1E2533] cursor-pointer"
-                  >
-                    Inspect My Wallet
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      disconnect();
-                      setConnectMenuOpen(false);
-                    }}
-                    className="w-full h-8 rounded-xl status-pill-danger text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <SignOut size={13} />
-                    <span>Disconnect</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {wallets.map((w) => (
-                    <button
-                      key={w.adapter.name}
-                      type="button"
-                      onClick={() => handleWalletSelect(w.adapter.name)}
-                      className="w-full px-3 py-2 rounded-xl shade-row flex items-center justify-between text-[12px] font-medium text-[#F4F6FA] cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2">
-                        {w.adapter.icon && (
-                          <img
-                            src={w.adapter.icon}
-                            alt={w.adapter.name}
-                            className="w-4 h-4 rounded-sm"
-                          />
-                        )}
-                        <span>{w.adapter.name}</span>
-                      </div>
-                      <span className="text-[10px] text-[#636E80]">
-                        {w.readyState === 'Installed' ? 'Ready' : 'Detect'}
-                      </span>
-                    </button>
-                  ))}
-                  {connectError && (
-                    <div className="text-[11px] text-[#F87171] px-1">{connectError}</div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        </button>
       </div>
     </header>
   );

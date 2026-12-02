@@ -22,6 +22,7 @@ interface RightSidebarProps {
   onSelectAsset: (assetId: string, mint: string) => void;
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
+  onSwapSuccess?: () => void;
 }
 
 export function RightSidebar({
@@ -40,6 +41,7 @@ export function RightSidebar({
   onSelectAsset,
   onChangeSettings,
   onOpenBlink,
+  onSwapSuccess,
 }: RightSidebarProps) {
   if (collapsed) {
     return (
@@ -99,6 +101,7 @@ export function RightSidebar({
           onSelectAsset={onSelectAsset}
           onChangeSettings={onChangeSettings}
           onOpenBlink={onOpenBlink}
+          onSwapSuccess={onSwapSuccess}
         />
       </div>
     </aside>

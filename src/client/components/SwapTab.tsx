@@ -23,6 +23,7 @@ import type {
 import { buildSwapTx, fetchSwapQuote, searchAssets } from '../lib/api';
 import { fmtBps, fmtPrice, fmtTokenAmount, fmtUsd, isSpreadHealthy } from '../lib/format';
 import { TokenAvatar, USDC_LOGO_URL } from './BrandMarks';
+import { useWalletUi } from './WalletProviderShell';
 
 interface SwapTabProps {
   rwaMarkets: ParityAssetSummary[];
@@ -40,6 +41,7 @@ interface SwapTabProps {
   onOpenBlink: (actionPath: string) => void;
   onOpenMobileParity?: () => void;
   mobileButtonLabel?: string;
+  onSwapSuccess?: () => void;
 }
 
 export function SwapTab({
@@ -58,9 +60,11 @@ export function SwapTab({
   onOpenBlink,
   onOpenMobileParity,
   mobileButtonLabel = 'Parity Chart',
+  onSwapSuccess,
 }: SwapTabProps) {
   const { connection } = useConnection();
   const { publicKey, connected, sendTransaction } = useWallet();
+  const { openConnectModal } = useWalletUi();
 
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -143,19 +147,14 @@ export function SwapTab({
 
   const handleSwap = async (override = false) => {
     setTxFeedback(null);
+    if (!connected || !publicKey) {
+      openConnectModal();
+      return;
+    }
     if (!quote?.quoteResponseRaw) {
       setTxFeedback({
         type: 'error',
         text: 'No live Jupiter swap route for this clip size. Try adjusting size or switching issuer.',
-      });
-      return;
-    }
-    if (!connected || !publicKey) {
-      setTxFeedback({
-        type: 'info',
-        text: override
-          ? `Caution accepted for ${displaySymbol}. Connect Phantom to sign on Solana.`
-          : `Guard ${activeVerdict?.status ?? 'PASS'} verified. Connect Phantom to sign on Solana.`,
       });
       return;
     }
@@ -173,10 +172,32 @@ export function SwapTab({
       const transaction = VersionedTransaction.deserialize(raw);
       const signature = await sendTransaction(transaction, connection);
       setTxFeedback({
-        type: 'success',
-        text: `Submitted guarded swap`,
+        type: 'info',
+        text: 'Confirming swap on Solana...',
         sig: signature,
       });
+
+      const confirmResult = await Promise.race([
+        connection.confirmTransaction(signature, 'confirmed'),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 25000)),
+      ]);
+
+      if (confirmResult === 'timeout') {
+        setTxFeedback({
+          type: 'info',
+          text: 'Submitted to Solana (verify on Solscan)',
+          sig: signature,
+        });
+      } else if (confirmResult.value.err) {
+        throw new Error('Transaction failed onchain');
+      } else {
+        setTxFeedback({
+          type: 'success',
+          text: 'Swap confirmed on Solana',
+          sig: signature,
+        });
+      }
+      onSwapSuccess?.();
     } catch (err) {
       setTxFeedback({
         type: 'error',
@@ -422,6 +443,12 @@ export function SwapTab({
           </div>
         </div>
 
+        {quote?.routeSource === 'pool_model' && (
+          <div className="text-[10px] text-[#98A2B3]">
+            Pool model estimate · live Jupiter swap route unavailable for this size
+          </div>
+        )}
+
         {guardsOpen && (
           <div className="grid grid-cols-3 gap-2 pt-2 hairline-t">
             <div className="space-y-1">
@@ -575,7 +602,9 @@ export function SwapTab({
               <span>
                 {executing
                   ? 'Signing Transaction'
-                  : `Confirm ${actionVerb} ${displaySymbol} (Caution)`}
+                  : connected
+                    ? `Confirm ${actionVerb} ${displaySymbol} (Caution)`
+                    : `Connect Wallet to Confirm (${actionVerb})`}
               </span>
             </button>
           )
@@ -592,7 +621,7 @@ export function SwapTab({
                 ? 'Signing Transaction'
                 : connected
                   ? `${actionVerb} ${displaySymbol}`
-                  : `Verify and ${actionVerb} ${displaySymbol}`}
+                  : `Connect Wallet to ${actionVerb} ${displaySymbol}`}
             </span>
           </button>
         )}

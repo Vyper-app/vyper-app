@@ -166,11 +166,13 @@ actionsRouter.post('/api/actions/guarded-swap', async (c) => {
     );
   }
 
+  const jupApiKey = (c.env as Env & { JUPITER_API_KEY?: string }).JUPITER_API_KEY;
   const quote = await fetchJupiterQuote({
     inputMint: USDC_MINT,
     outputMint: detail.selectedMint,
     amountRaw: String(Math.round(amountUsd * 1_000_000)),
     slippageBps: DEFAULT_GUARDRAIL_SETTINGS.maxImpactBps,
+    apiKey: jupApiKey,
   });
 
   if (!quote) {
@@ -180,6 +182,7 @@ actionsRouter.post('/api/actions/guarded-swap', async (c) => {
   const txResult = await buildJupiterSwapTransaction({
     quoteResponse: quote.raw,
     userPublicKey: body.account,
+    apiKey: jupApiKey,
   });
 
   if (!txResult) {

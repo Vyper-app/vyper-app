@@ -3,12 +3,15 @@ import {
   ChartLineUp,
   Check,
   Copy,
+  PlugsConnected,
   ShieldCheck,
   Wallet,
 } from '@phosphor-icons/react';
+import { useWallet } from '@solana/wallet-adapter-react';
 import type { WalletHolding, WalletPortfolioResponse } from '@shared/types';
 import { fmtUsd, shortAddr } from '../lib/format';
 import { TokensTab } from '../components/TokensTab';
+import { useWalletUi } from '../components/WalletProviderShell';
 
 interface WalletViewProps {
   activeAddress: string;
@@ -34,6 +37,9 @@ export function WalletView({
   onOpenAudit,
 }: WalletViewProps) {
   const [copied, setCopied] = useState(false);
+  const { connected, publicKey, wallet } = useWallet();
+  const { openConnectModal } = useWalletUi();
+  const isViewingConnected = Boolean(connected && publicKey && publicKey.toBase58() === activeAddress);
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(activeAddress);
@@ -68,12 +74,24 @@ export function WalletView({
               </button>
             </div>
             <p className="text-[12px] text-[#636E80] mt-0.5">
-              Live Solana balances valued with CoinGecko RWA parity check
+              {isViewingConnected
+                ? `Connected via ${wallet?.adapter.name ?? 'Solana Wallet'} · CoinGecko RWA parity check`
+                : 'Inspecting Solana balances with CoinGecko RWA parity check'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          {!connected && (
+            <button
+              type="button"
+              onClick={openConnectModal}
+              className="h-8 px-3 rounded-lg bg-[#141923] hover:bg-[#1B2230] border border-white/[0.06] text-[12px] font-medium text-[#3B82F6] hover:text-[#60A5FA] flex items-center gap-1.5 cursor-pointer"
+            >
+              <PlugsConnected size={14} weight="bold" />
+              <span>Connect Wallet</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenAudit}

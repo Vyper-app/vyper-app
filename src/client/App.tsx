@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useWallet } from '@solana/wallet-adapter-react';
 import {
   DEFAULT_GUARDRAIL_SETTINGS,
   type AuditedSwap,
@@ -30,6 +31,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { MobileTradeDock } from './components/MobileTradeDock';
 import { PostCalloutModal } from './components/PostCalloutModal';
 import { RightSidebar } from './components/RightSidebar';
+import { WalletConnectModal } from './components/WalletConnectModal';
 import { WalletProviderShell } from './components/WalletProviderShell';
 import { AuditView } from './views/AuditView';
 import { ExploreView } from './views/ExploreView';
@@ -45,8 +47,22 @@ function VyperWorkspace() {
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
+  const { publicKey: connectedPublicKey, connected, wallet: connectedWallet } = useWallet();
+  const prevConnectedAddrRef = useRef<string | null>(null);
+  const lastFetchedAddrRef = useRef<string | null>(null);
+  const [walletRefreshNonce, setWalletRefreshNonce] = useState(0);
+
   const [activeAddress, setActiveAddress] = useState(DEMO_WALLETS[0].address);
   const [activeLabel, setActiveLabel] = useState<string | null>(DEMO_WALLETS[0].label);
+
+  useEffect(() => {
+    const addr = connected && connectedPublicKey ? connectedPublicKey.toBase58() : null;
+    if (addr && addr !== prevConnectedAddrRef.current) {
+      setActiveAddress(addr);
+      setActiveLabel(connectedWallet?.adapter.name ?? 'Connected');
+    }
+    prevConnectedAddrRef.current = addr;
+  }, [connected, connectedPublicKey, connectedWallet]);
 
   const [rwaMarkets, setRwaMarkets] = useState<ParityAssetSummary[]>([]);
   const [cryptoMarkets, setCryptoMarkets] = useState<ParityAssetSummary[]>([]);
@@ -136,6 +152,12 @@ function VyperWorkspace() {
 
   useEffect(() => {
     let cancelled = false;
+    const isNewAddress = lastFetchedAddrRef.current !== activeAddress;
+    lastFetchedAddrRef.current = activeAddress;
+    if (isNewAddress) {
+      setPortfolio(null);
+      setAudit(null);
+    }
     setPortfolioLoading(true);
     setAuditLoading(true);
     setSelectedSwap(null);
@@ -168,7 +190,7 @@ function VyperWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [activeAddress]);
+  }, [activeAddress, walletRefreshNonce]);
 
   const openAssetTerminal = (assetId: string, mint: string) => {
     setSelectedAssetId(assetId);
@@ -361,6 +383,7 @@ function VyperWorkspace() {
               }}
               onChangeSettings={setSettings}
               onOpenBlink={(url) => setBlinkModalUrl(url)}
+              onSwapSuccess={() => setWalletRefreshNonce((n) => n + 1)}
             />
           )}
         </div>
@@ -399,6 +422,7 @@ function VyperWorkspace() {
           }}
           onChangeSettings={setSettings}
           onOpenBlink={(url) => setBlinkModalUrl(url)}
+          onSwapSuccess={() => setWalletRefreshNonce((n) => n + 1)}
         />
       )}
 
@@ -428,6 +452,14 @@ function VyperWorkspace() {
         defaultMint={selectedMint}
         onClose={() => setPostModalOpen(false)}
         onPublished={refreshCallouts}
+      />
+
+      <WalletConnectModal
+        onInspectConnected={(addr, label) => {
+          setActiveAddress(addr);
+          setActiveLabel(label);
+          setActiveView('wallet');
+        }}
       />
     </div>
   );

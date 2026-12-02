@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Lightning, ShieldCheck, X } from '@phosphor-icons/react';
+import { useConnection, useWallet } from '@solana/wallet-adapter-react';
+import { VersionedTransaction } from '@solana/web3.js';
+import { Check, Copy, Lightning, PlugsConnected, ShieldCheck, X } from '@phosphor-icons/react';
+import { useWalletUi } from './WalletProviderShell';
 
 interface BlinkActionMetadata {
   title: string;
@@ -23,20 +26,33 @@ interface BlinkModalProps {
 }
 
 export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
+  const { connection } = useConnection();
+  const { publicKey, connected, sendTransaction } = useWallet();
+  const { openConnectModal } = useWalletUi();
+
   const [meta, setMeta] = useState<BlinkActionMetadata | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [txState, setTxState] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+    sig?: string;
+  } | null>(null);
+
+  const relativePath = actionPath.startsWith('/')
+    ? actionPath
+    : `/${actionPath.replace(/^https?:\/\/[^/]+/, '')}`;
 
   const fullActionUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${actionPath.startsWith('/') ? actionPath : `/${actionPath.replace(/^https?:\/\/[^/]+/, '')}`}`
-      : actionPath;
+    typeof window !== 'undefined' ? `${window.location.origin}${relativePath}` : actionPath;
 
   const dialUrl = `https://dial.to/?action=${encodeURIComponent(`solana-action:${fullActionUrl}`)}`;
 
   useEffect(() => {
     if (!open || !actionPath) return;
     setLoading(true);
+    setTxState(null);
     fetch(fullActionUrl)
       .then((r) => r.json())
       .then((data) => setMeta(data as BlinkActionMetadata))
@@ -52,9 +68,59 @@ export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleExecuteAction = async (act: { label: string; href: string }) => {
+    if (!connected || !publicKey) {
+      openConnectModal();
+      return;
+    }
+    const postPath = act.href.startsWith('/')
+      ? act.href
+      : `/${act.href.replace(/^https?:\/\/[^/]+/, '')}`;
+    const postUrl = `${window.location.origin}${postPath}`;
+
+    setBusyLabel(act.label);
+    setTxState(null);
+    try {
+      const res = await fetch(postUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account: publicKey.toBase58() }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        transaction?: string;
+        message?: string;
+      };
+      if (!res.ok || !json.transaction) {
+        throw new Error(json.message ?? 'Failed to build Blink swap transaction');
+      }
+
+      const raw = Uint8Array.from(atob(json.transaction), (c) => c.charCodeAt(0));
+      const tx = VersionedTransaction.deserialize(raw);
+      const sig = await sendTransaction(tx, connection);
+      setTxState({
+        type: 'success',
+        text: json.message ?? 'Blink transaction submitted on Solana',
+        sig,
+      });
+    } catch (err) {
+      setTxState({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Action signing failed',
+      });
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-3xl shade-modal p-5 space-y-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-3xl shade-modal p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Lightning size={18} weight="duotone" className="text-[#3B82F6]" />
@@ -69,7 +135,7 @@ export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
           </button>
         </div>
 
-        {/* Blink Card Preview */}
+        {/* Blink Card Preview & Live Execution */}
         <div className="rounded-2xl shade-elevated p-4 space-y-3">
           {loading ? (
             <div className="py-8 text-center text-[12px] text-[#636E80]">
@@ -105,19 +171,50 @@ export function BlinkModal({ open, actionPath, onClose }: BlinkModalProps) {
               )}
 
               <div className="grid grid-cols-3 gap-2 pt-1">
-                {(meta.links?.actions ?? []).slice(0, 3).map((act) => (
-                  <div
-                    key={act.label}
-                    className={`h-9 rounded-xl flex items-center justify-center text-[12px] font-semibold ${
-                      meta.disabled
-                        ? 'bg-[#1A202B] text-[#636E80]'
-                        : 'shade-btn-blue text-white'
-                    }`}
-                  >
-                    {act.label}
-                  </div>
-                ))}
+                {(meta.links?.actions ?? []).slice(0, 3).map((act) => {
+                  const isBusy = busyLabel === act.label;
+                  return (
+                    <button
+                      key={act.label}
+                      type="button"
+                      disabled={Boolean(meta.disabled) || busyLabel !== null}
+                      onClick={() => void handleExecuteAction(act)}
+                      className={`h-9 rounded-xl flex items-center justify-center gap-1 text-[12px] font-semibold transition-opacity ${
+                        meta.disabled
+                          ? 'bg-[#1A202B] text-[#636E80] cursor-not-allowed'
+                          : 'shade-btn-blue text-white cursor-pointer disabled:opacity-60'
+                      }`}
+                    >
+                      {!connected && <PlugsConnected size={12} weight="bold" />}
+                      <span>{isBusy ? 'Signing...' : act.label}</span>
+                    </button>
+                  );
+                })}
               </div>
+
+              {txState && (
+                <div
+                  className={`px-3 py-2 rounded-xl text-[11px] flex items-center justify-between gap-2 ${
+                    txState.type === 'success'
+                      ? 'status-pill-pass'
+                      : txState.type === 'error'
+                        ? 'status-pill-danger'
+                        : 'status-pill-blue'
+                  }`}
+                >
+                  <span className="truncate">{txState.text}</span>
+                  {txState.sig && (
+                    <a
+                      href={`https://solscan.io/tx/${txState.sig}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-mono-num shrink-0"
+                    >
+                      Solscan
+                    </a>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <div className="text-[12px] text-[#98A2B3]">Unable to load action preview</div>

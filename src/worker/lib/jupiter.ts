@@ -11,23 +11,40 @@ export interface JupiterQuoteResult {
   raw: Record<string, unknown>;
 }
 
+function buildHeaders(apiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const cleanKey = apiKey?.trim();
+  if (cleanKey) {
+    headers['x-api-key'] = cleanKey;
+  }
+  return headers;
+}
+
 export async function fetchJupiterQuote(params: {
   inputMint: string;
   outputMint: string;
   amountRaw: string;
   slippageBps: number;
+  apiKey?: string;
 }): Promise<JupiterQuoteResult | null> {
-  const { inputMint, outputMint, amountRaw, slippageBps } = params;
+  const { inputMint, outputMint, amountRaw, slippageBps, apiKey } = params;
   const qs = new URLSearchParams({
     inputMint,
     outputMint,
     amount: amountRaw,
     slippageBps: String(Math.max(10, Math.min(2500, Math.round(slippageBps)))),
   });
+  const headers = buildHeaders(apiKey);
 
-  try {
-    const res = await fetch(`https://lite-api.jup.ag/swap/v1/quote?${qs.toString()}`);
-    if (res.ok) {
+  const v1Urls = [
+    `https://api.jup.ag/swap/v1/quote?${qs.toString()}`,
+    `https://lite-api.jup.ag/swap/v1/quote?${qs.toString()}`,
+  ];
+
+  for (const url of v1Urls) {
+    try {
+      const res = await fetch(url, { headers });
+      if (!res.ok) continue;
       const data = (await res.json()) as {
         inputMint: string;
         outputMint: string;
@@ -50,9 +67,9 @@ export async function fetchJupiterQuote(params: {
           raw: data as unknown as Record<string, unknown>,
         };
       }
+    } catch {
+      // Try next Jupiter host
     }
-  } catch {
-    // Fall through to Swap V2 order endpoint
   }
 
   try {
@@ -61,7 +78,7 @@ export async function fetchJupiterQuote(params: {
       outputMint,
       amount: amountRaw,
     });
-    const res = await fetch(`https://api.jup.ag/swap/v2/order?${v2Qs.toString()}`);
+    const res = await fetch(`https://api.jup.ag/swap/v2/order?${v2Qs.toString()}`, { headers });
     if (!res.ok) return null;
     const data = (await res.json()) as {
       inputMint: string;
@@ -92,30 +109,53 @@ export async function fetchJupiterQuote(params: {
 export async function buildJupiterSwapTransaction(params: {
   quoteResponse: Record<string, unknown>;
   userPublicKey: string;
+  apiKey?: string;
 }): Promise<{ swapTransaction: string; lastValidBlockHeight?: number } | null> {
-  try {
-    const res = await fetch('https://lite-api.jup.ag/swap/v1/swap', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        quoteResponse: params.quoteResponse,
-        userPublicKey: params.userPublicKey,
-        wrapAndUnwrapSol: true,
-        dynamicComputeUnitLimit: true,
-        prioritizationFeeLamports: 'auto',
-      }),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      swapTransaction?: string;
-      lastValidBlockHeight?: number;
-    };
-    if (!json.swapTransaction) return null;
-    return {
-      swapTransaction: json.swapTransaction,
-      lastValidBlockHeight: json.lastValidBlockHeight,
-    };
-  } catch {
-    return null;
+  const embeddedTx = params.quoteResponse.transaction;
+  if (typeof embeddedTx === 'string' && embeddedTx.length > 0) {
+    return { swapTransaction: embeddedTx };
   }
+
+  const cleanKey = params.apiKey?.trim();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(cleanKey ? { 'x-api-key': cleanKey } : {}),
+  };
+  const body = JSON.stringify({
+    quoteResponse: params.quoteResponse,
+    userPublicKey: params.userPublicKey,
+    wrapAndUnwrapSol: true,
+    dynamicComputeUnitLimit: true,
+    prioritizationFeeLamports: 'auto',
+  });
+
+  const swapUrls = [
+    'https://api.jup.ag/swap/v1/swap',
+    'https://lite-api.jup.ag/swap/v1/swap',
+  ];
+
+  for (const url of swapUrls) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        swapTransaction?: string;
+        lastValidBlockHeight?: number;
+      };
+      if (json.swapTransaction) {
+        return {
+          swapTransaction: json.swapTransaction,
+          lastValidBlockHeight: json.lastValidBlockHeight,
+        };
+      }
+    } catch {
+      // Try next host
+    }
+  }
+
+  return null;
 }

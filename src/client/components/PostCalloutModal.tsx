@@ -6,6 +6,7 @@ import type { ParityAssetSummary, WalletPortfolioResponse } from '@shared/types'
 import { fetchWalletPortfolio, postSignedCallout } from '../lib/api';
 import { fmtUsd } from '../lib/format';
 import { TokenAvatar } from './BrandMarks';
+import { useWalletUi } from './WalletProviderShell';
 
 interface PostCalloutModalProps {
   open: boolean;
@@ -23,6 +24,7 @@ export function PostCalloutModal({
   onPublished,
 }: PostCalloutModalProps) {
   const { publicKey, signMessage, connected } = useWallet();
+  const { openConnectModal } = useWalletUi();
   const [selectedMint, setSelectedMint] = useState(defaultMint);
   const [direction, setDirection] = useState<'buy' | 'sell'>('buy');
   const [maxSpreadBps, setMaxSpreadBps] = useState('50');
@@ -264,11 +266,23 @@ export function PostCalloutModal({
           <button
             type="button"
             disabled={submitting}
-            onClick={handleSubmit}
+            onClick={() => {
+              if (!connected || !publicKey) {
+                openConnectModal();
+                return;
+              }
+              void handleSubmit();
+            }}
             className="w-full h-11 rounded-2xl shade-btn-blue text-white text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Signature size={16} weight="bold" />
-            <span>{submitting ? 'Verifying Onchain' : 'Verify Onchain and Publish'}</span>
+            <span>
+              {!connected || !publicKey
+                ? 'Connect Wallet to Publish'
+                : submitting
+                  ? 'Verifying Onchain'
+                  : 'Verify Onchain and Publish'}
+            </span>
           </button>
         </div>
       </div>
