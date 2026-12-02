@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowSquareOut,
+  Bell,
+  BellRinging,
   CaretDown,
+  Clock,
   Globe,
   ShieldCheck,
   ShieldWarning,
   Star,
   WarningCircle,
+  X,
 } from '@phosphor-icons/react';
 import type {
   ChartTimeframe,
@@ -19,10 +23,12 @@ import type {
 import {
   fmtCompactUsd,
   fmtGuardWarning,
+  fmtMarketCountdown,
   fmtPct,
   fmtPrice,
   fmtPriceCheck,
 } from '../lib/format';
+import type { PriceAlert, PriceAlertMode } from '../lib/usePriceAlerts';
 import { TokenAvatar } from '../components/BrandMarks';
 import { PriceChart } from '../components/PriceChart';
 
@@ -39,6 +45,15 @@ interface TerminalViewProps {
   chartLoading: boolean;
   isWatched: (assetId: string) => boolean;
   onToggleWatch: (assetId: string) => void;
+  assetAlerts: PriceAlert[];
+  onAddAlert: (params: {
+    assetId: string;
+    mint: string;
+    symbol: string;
+    mode: PriceAlertMode;
+    targetPriceUsd?: number;
+  }) => void;
+  onRemoveAlert: (id: string) => void;
   onChangeTimeframe: (tf: ChartTimeframe) => void;
   onSelectAsset: (assetId: string, mint: string, manualOverride?: boolean) => void;
   onBackExplore: () => void;
@@ -64,11 +79,23 @@ export function TerminalView({
   chartLoading,
   isWatched,
   onToggleWatch,
+  assetAlerts,
+  onAddAlert,
+  onRemoveAlert,
   onChangeTimeframe,
   onSelectAsset,
   onBackExplore,
 }: TerminalViewProps) {
   const [wrapperMenuOpen, setWrapperMenuOpen] = useState(false);
+  const [alertOpen, setAlertOpen] = useState(false);
+  const [alertDirection, setAlertDirection] = useState<'below_price' | 'above_price'>('below_price');
+  const [alertPriceInput, setAlertPriceInput] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const activeIssuer =
     detail?.asset.issuers.find((i) => i.mint === detail.selectedMint) ??
@@ -80,7 +107,19 @@ export function TerminalView({
   const priceCheck = fmtPriceCheck(activeSpread, settings.maxSpreadBps, direction);
   const marketStatusLabel =
     detail && isRwa ? MARKET_HOURS_LABELS[detail.asset.marketHoursState] ?? '24/7 Spot' : '24/7';
+  const marketCountdown =
+    detail && isRwa && detail.asset.assetType !== 'commodity'
+      ? fmtMarketCountdown(detail.asset.nextMarketEventTs, detail.asset.marketHoursState, nowMs)
+      : null;
   const watched = detail ? isWatched(detail.asset.id) : isWatched(selectedAssetId);
+
+  useEffect(() => {
+    setAlertOpen(false);
+    if (activePrice > 0) {
+      const target = activePrice * 0.99;
+      setAlertPriceInput(target >= 1 ? target.toFixed(2) : target.toFixed(4));
+    }
+  }, [selectedAssetId, activePrice]);
 
   const sortedQuickMarkets = [...rwaMarkets].sort((a, b) => {
     const aw = isWatched(a.id) ? 0 : 1;
@@ -149,8 +188,8 @@ export function TerminalView({
                   size={36}
                 />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h1 className="text-[17px] sm:text-[19px] font-bold tracking-tight text-[#F4F6FA] truncate">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h1 className="text-[17px] sm:text-[19px] font-bold tracking-tight text-[#F4F6FA] shrink-0">
                       {detail.asset.displaySymbol}
                     </h1>
                     <button
@@ -164,6 +203,26 @@ export function TerminalView({
                       }`}
                     >
                       <Star size={13} weight={watched ? 'fill' : 'regular'} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Set price alert"
+                      aria-expanded={alertOpen}
+                      onClick={() => setAlertOpen((v) => !v)}
+                      className={`relative w-6 h-6 rounded-md flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                        assetAlerts.length > 0 || alertOpen
+                          ? 'text-[#3B82F6] bg-[#3B82F6]/12'
+                          : 'text-[#636E80] hover:text-[#F4F6FA] hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      {assetAlerts.length > 0 ? (
+                        <BellRinging size={13} weight="fill" />
+                      ) : (
+                        <Bell size={13} />
+                      )}
+                      {assetAlerts.length > 0 && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#3B82F6]" />
+                      )}
                     </button>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
@@ -212,12 +271,133 @@ export function TerminalView({
                 <Globe size={12} className="text-[#3B82F6]" />
                 {marketStatusLabel}
               </span>
+              {marketCountdown && (
+                <>
+                  <span className="text-[#636E80]">·</span>
+                  <span className="inline-flex items-center gap-1 font-mono-num text-[#D0D7E2] whitespace-nowrap">
+                    <Clock size={11} className="text-[#98A2B3]" />
+                    {marketCountdown}
+                  </span>
+                </>
+              )}
               <span className="text-[#636E80]">·</span>
               <span className="font-mono-num whitespace-nowrap">
                 Liquidity {fmtCompactUsd(detail.selectedPool?.liquidityUsd ?? detail.asset.totalSolanaLiquidityUsd)}
               </span>
             </div>
           </div>
+
+          {/* Band 2.5: Inline Price Alert Creator */}
+          {alertOpen && (
+            <div className="px-4 sm:px-5 py-3 hairline-b bg-[#0D1119] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#F4F6FA]">
+                  <BellRinging size={14} weight="fill" className="text-[#3B82F6]" />
+                  <span>Price Alerts for {detail.asset.displaySymbol}</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close price alerts"
+                  onClick={() => setAlertOpen(false)}
+                  className="text-[#636E80] hover:text-[#F4F6FA] cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-0.5 bg-[#090B0E] p-0.5 rounded-lg border border-white/[0.06]">
+                  {(['below_price', 'above_price'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setAlertDirection(mode)}
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                        alertDirection === mode
+                          ? 'bg-[#3B82F6] text-white'
+                          : 'text-[#98A2B3] hover:text-[#F4F6FA]'
+                      }`}
+                    >
+                      {mode === 'below_price' ? 'Drops Below' : 'Rises Above'}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="h-8 px-2.5 rounded-lg bg-[#090B0E] border border-white/[0.07] flex items-center gap-1">
+                  <span className="text-[12px] text-[#636E80]">$</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min={0}
+                    aria-label="Target alert price"
+                    value={alertPriceInput}
+                    onChange={(e) => setAlertPriceInput(e.target.value)}
+                    className="w-24 bg-transparent text-[12px] font-mono-num text-[#F4F6FA] focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = Number(alertPriceInput);
+                    if (!Number.isFinite(target) || target <= 0) return;
+                    onAddAlert({
+                      assetId: detail.asset.id,
+                      mint: detail.selectedMint,
+                      symbol: detail.asset.displaySymbol,
+                      mode: alertDirection,
+                      targetPriceUsd: target,
+                    });
+                  }}
+                  className="h-8 px-3 rounded-lg shade-btn-blue text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Set Alert
+                </button>
+
+                {isRwa && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAddAlert({
+                        assetId: detail.asset.id,
+                        mint: detail.selectedMint,
+                        symbol: detail.asset.displaySymbol,
+                        mode: 'below_market',
+                      })
+                    }
+                    className="h-8 px-2.5 rounded-lg bg-[#141923] hover:bg-[#1B2230] text-[11px] font-medium text-[#22C55E] cursor-pointer"
+                  >
+                    + Alert below market price
+                  </button>
+                )}
+              </div>
+
+              {assetAlerts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {assetAlerts.map((a) => (
+                    <span
+                      key={a.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#141923] text-[11px] text-[#D0D7E2]"
+                    >
+                      <span>
+                        {a.mode === 'below_market'
+                          ? 'Below market price'
+                          : `${a.mode === 'below_price' ? 'Below' : 'Above'} ${fmtPrice(a.targetPriceUsd ?? 0)}`}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Remove alert"
+                        onClick={() => onRemoveAlert(a.id)}
+                        className="text-[#636E80] hover:text-[#F87171] cursor-pointer"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Band 3: Plain-English Warning Strip (Only visible when guardrail triggers) */}
           {!isPass && detail.guardrail.reasons.length > 0 && (() => {
@@ -289,6 +469,11 @@ export function TerminalView({
                 <div className="text-[13px] font-semibold text-[#F4F6FA] mt-0.5">
                   {marketStatusLabel}
                 </div>
+                {marketCountdown && (
+                  <div className="text-[10px] font-mono-num text-[#636E80] mt-0.5">
+                    {marketCountdown}
+                  </div>
+                )}
               </div>
 
               <div className="px-4 sm:px-5 py-3">
@@ -298,7 +483,13 @@ export function TerminalView({
                     isPass && (!isRwa || priceCheck.healthy) ? 'text-[#22C55E]' : 'text-[#F87171]'
                   }`}
                 >
-                  {isRwa ? priceCheck.label : isPass ? 'Fair Price' : 'Caution'}
+                  {!isPass
+                    ? priceCheck.healthy
+                      ? 'Caution'
+                      : priceCheck.label
+                    : isRwa
+                      ? priceCheck.label
+                      : 'Fair Price'}
                 </div>
               </div>
             </div>

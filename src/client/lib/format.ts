@@ -1,4 +1,4 @@
-import type { GuardrailReason } from '@shared/types';
+import type { GuardrailReason, MarketHoursState } from '@shared/types';
 
 export function fmtUsd(value: number, showSign = false): string {
   if (!Number.isFinite(value)) return '$0.00';
@@ -67,6 +67,26 @@ export function fmtPriceCheck(
     return { healthy: false, label: `+${num}% High` };
   }
   return { healthy: false, label: `-${num}% Low` };
+}
+
+export function fmtMarketCountdown(
+  nextEventTs: number | null,
+  state: MarketHoursState,
+  nowMs = Date.now()
+): string | null {
+  if (!nextEventTs || !Number.isFinite(nextEventTs)) return null;
+  const targetMs = nextEventTs < 1e12 ? nextEventTs * 1000 : nextEventTs;
+  const diffSec = Math.floor((targetMs - nowMs) / 1000);
+  if (diffSec <= 0 || diffSec > 7 * 86400) return null;
+
+  const prefix = state === 'open' ? 'US Close in' : 'US Open in';
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+
+  if (days > 0) return `${prefix} ${days}d ${hours}h`;
+  if (hours > 0) return `${prefix} ${hours}h ${mins}m`;
+  return `${prefix} ${Math.max(1, mins)}m`;
 }
 
 export function fmtGuardWarning(reason: GuardrailReason): { title: string; subtitle: string } {

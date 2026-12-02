@@ -72,45 +72,45 @@ export function useWalletBalances(
     const portfolioMatch =
       portfolioRef.current && portfolioRef.current.address === addr ? portfolioRef.current : null;
 
-    const lookupTokenPromise =
-      !selectedMint || selectedMint === SOL_MINT
-        ? Promise.resolve<number | null>(null)
-        : selectedMint === USDC_MINT
-          ? Promise.resolve<number | null>(null)
-          : fetchSplBalance(connection, publicKey, selectedMint).catch(() => {
-              const hit = portfolioMatch?.holdings.find((h) => h.mint === selectedMint);
-              return hit ? hit.balance : null;
-            });
-
-    Promise.all([
-      connection
-        .getBalance(publicKey)
-        .then((lamports) => lamports / LAMPORTS_PER_SOL)
-        .catch(() => {
-          const hit = portfolioMatch?.holdings.find((h) => h.mint === SOL_MINT);
-          return hit ? hit.balance : null;
-        }),
-      fetchSplBalance(connection, publicKey, USDC_MINT).catch(() => {
-        const hit = portfolioMatch?.holdings.find((h) => h.mint === USDC_MINT);
+    const solPromise = connection
+      .getBalance(publicKey)
+      .then((lamports) => lamports / LAMPORTS_PER_SOL)
+      .catch(() => {
+        const hit = portfolioMatch?.holdings.find((h) => h.mint === SOL_MINT);
         return hit ? hit.balance : null;
-      }),
-      lookupTokenPromise,
-    ])
-      .then(([sol, usdc, tok]) => {
+      })
+      .then((sol) => {
         if (cancelled) return;
         setSolBalance(sol);
-        setUsdcBalance(usdc);
-        if (selectedMint === SOL_MINT) {
-          setTokenBalance(sol);
-        } else if (selectedMint === USDC_MINT) {
-          setTokenBalance(usdc);
-        } else {
-          setTokenBalance(tok);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (selectedMint === SOL_MINT) setTokenBalance(sol);
       });
+
+    const usdcPromise = fetchSplBalance(connection, publicKey, USDC_MINT)
+      .catch(() => {
+        const hit = portfolioMatch?.holdings.find((h) => h.mint === USDC_MINT);
+        return hit ? hit.balance : null;
+      })
+      .then((usdc) => {
+        if (cancelled) return;
+        setUsdcBalance(usdc);
+        if (selectedMint === USDC_MINT) setTokenBalance(usdc);
+      });
+
+    const tokPromise =
+      !selectedMint || selectedMint === SOL_MINT || selectedMint === USDC_MINT
+        ? Promise.resolve()
+        : fetchSplBalance(connection, publicKey, selectedMint)
+            .catch(() => {
+              const hit = portfolioMatch?.holdings.find((h) => h.mint === selectedMint);
+              return hit ? hit.balance : null;
+            })
+            .then((tok) => {
+              if (!cancelled) setTokenBalance(tok);
+            });
+
+    Promise.allSettled([solPromise, usdcPromise, tokPromise]).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
 
     return () => {
       cancelled = true;

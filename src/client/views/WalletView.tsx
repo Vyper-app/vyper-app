@@ -30,6 +30,7 @@ interface WalletViewProps {
   audit: WalletAuditResponse | null;
   auditLoading: boolean;
   selectedMint: string;
+  savedWithVyperUsd?: number;
   isFollowing: boolean;
   onToggleFollow: () => void;
   onSelectHolding: (holding: WalletHolding) => void;
@@ -46,6 +47,7 @@ export function WalletView({
   audit,
   auditLoading,
   selectedMint,
+  savedWithVyperUsd = 0,
   isFollowing,
   onToggleFollow,
   onSelectHolding,
@@ -66,6 +68,12 @@ export function WalletView({
   };
 
   const swaps = audit?.swaps ?? [];
+  const historyFillSavingsUsd = swaps.reduce(
+    (sum, sw) => (sw.slippageBps < 0 ? sum + Math.abs((sw.volumeUsd * sw.slippageBps) / 10000) : sum),
+    0,
+  );
+  const displaySavedUsd = isViewingConnected ? savedWithVyperUsd : historyFillSavingsUsd;
+  const showSavedPill = isViewingConnected ? savedWithVyperUsd >= 0.5 : historyFillSavingsUsd > 1;
 
   return (
     <div className="flex flex-col">
@@ -101,7 +109,12 @@ export function WalletView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {showSavedPill && (
+            <span className="h-8 px-2.5 rounded-lg status-pill-pass text-[11px] font-semibold inline-flex items-center">
+              Saved {fmtUsd(displaySavedUsd)} with Vyper
+            </span>
+          )}
           {!isViewingConnected && (
             <button
               type="button"

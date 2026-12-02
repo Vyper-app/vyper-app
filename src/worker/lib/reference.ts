@@ -78,6 +78,76 @@ export function deriveUsEquityMarketHours(nowMs = Date.now()): MarketHoursState 
   return 'closed';
 }
 
+function getNyClockParts(ms: number) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const parts = formatter.formatToParts(new Date(ms));
+  const num = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? '0');
+  return {
+    year: num('year'),
+    month: num('month'),
+    day: num('day'),
+    weekday: parts.find((p) => p.type === 'weekday')?.value ?? 'Mon',
+    hour: num('hour') % 24,
+    minute: num('minute'),
+  };
+}
+
+function nyWallClockToUtcSeconds(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number
+): number {
+  let guessMs = Date.UTC(year, month - 1, day, hour, minute) + 5 * 3600_000;
+  for (let i = 0; i < 2; i += 1) {
+    const actual = getNyClockParts(guessMs);
+    const diffMs =
+      Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute) -
+      Date.UTC(year, month - 1, day, hour, minute);
+    if (diffMs === 0) break;
+    guessMs -= diffMs;
+  }
+  return Math.floor(guessMs / 1000);
+}
+
+export function deriveNextUsEquityEventTs(nowMs = Date.now()): number {
+  const ny = getNyClockParts(nowMs);
+  const mins = ny.hour * 60 + ny.minute;
+  const isWeekday = ny.weekday !== 'Sat' && ny.weekday !== 'Sun';
+
+  if (isWeekday && mins < 570) {
+    return nyWallClockToUtcSeconds(ny.year, ny.month, ny.day, 9, 30);
+  }
+  if (isWeekday && mins >= 570 && mins < 960) {
+    return nyWallClockToUtcSeconds(ny.year, ny.month, ny.day, 16, 0);
+  }
+
+  for (let addDays = 1; addDays <= 4; addDays += 1) {
+    const nextDate = new Date(Date.UTC(ny.year, ny.month - 1, ny.day + addDays));
+    const dow = nextDate.getUTCDay();
+    if (dow !== 0 && dow !== 6) {
+      return nyWallClockToUtcSeconds(
+        nextDate.getUTCFullYear(),
+        nextDate.getUTCMonth() + 1,
+        nextDate.getUTCDate(),
+        9,
+        30
+      );
+    }
+  }
+  return Math.floor(nowMs / 1000) + 3600;
+}
+
 const REF_MEM_CACHE = new Map<string, { expiresAt: number; data: ReferenceQuote }>();
 const MAX_REF_MEM_ENTRIES = 40;
 const REF_TTL_MS = 30_000;
@@ -211,6 +281,10 @@ export async function fetchReferenceQuote(
     }
   } else if (mapping.kind === 'metal') {
     marketHoursState = 'open';
+  }
+
+  if (mapping.kind === 'equity' && !nextMarketEventTs) {
+    nextMarketEventTs = deriveNextUsEquityEventTs();
   }
 
   const regularPrice = meta?.regularMarketPrice;

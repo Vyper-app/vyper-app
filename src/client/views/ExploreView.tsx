@@ -6,6 +6,7 @@ import {
   SquaresFour,
   Star,
   Table,
+  Tag,
   TrendUp,
 } from '@phosphor-icons/react';
 import type { GuardrailSettings, ParityAssetSummary } from '@shared/types';
@@ -25,6 +26,7 @@ interface ExploreViewProps {
   isWatched: (assetId: string) => boolean;
   onToggleWatch: (assetId: string) => void;
   onSelectAsset: (assetId: string, mint: string) => void;
+  onBuyDeal?: (assetId: string, mint: string) => void;
   onOpenSearch: () => void;
 }
 
@@ -47,6 +49,7 @@ export function ExploreView({
   isWatched,
   onToggleWatch,
   onSelectAsset,
+  onBuyDeal,
   onOpenSearch,
 }: ExploreViewProps) {
   const [category, setCategory] = useState<CategoryFilter>('all');
@@ -72,6 +75,21 @@ export function ExploreView({
 
   const totalLiquidity = allMarkets.reduce((sum, m) => sum + m.totalSolanaLiquidityUsd, 0);
   const totalVolume24h = allMarkets.reduce((sum, m) => sum + m.totalSolanaVolume24hUsd, 0);
+
+  const belowMarketDeals = rwaMarkets
+    .filter((m) => m.spreadBps < -5 && m.bestIssuer.priceUsd > 0)
+    .sort((a, b) => a.spreadBps - b.spreadBps)
+    .slice(0, 3);
+  const hasBelowMarketDeals = belowMarketDeals.length > 0;
+  const fallbackDeals = rwaMarkets
+    .filter((m) => m.bestIssuer.priceUsd > 0 && m.spreadBps <= 20)
+    .sort((a, b) => a.spreadBps - b.spreadBps)
+    .slice(0, 3);
+  const topDeals = hasBelowMarketDeals
+    ? belowMarketDeals
+    : fallbackDeals.length > 0
+      ? fallbackDeals
+      : [...rwaMarkets].sort((a, b) => a.spreadBps - b.spreadBps).slice(0, 3);
 
   return (
     <div className="flex flex-col">
@@ -121,6 +139,74 @@ export function ExploreView({
           </div>
         </div>
       </div>
+
+      {/* Band 2.5: Live Top Deals Strip */}
+      {topDeals.length > 0 && (
+        <div className="px-4 sm:px-6 py-3 hairline-b bg-[#0B0F16] space-y-2.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-md status-pill-pass flex items-center justify-center shrink-0">
+                <Tag size={12} weight="fill" />
+              </span>
+              <span className="text-[12px] font-bold text-[#F4F6FA]">
+                {hasBelowMarketDeals ? 'Top Deals' : 'Best Live Prices'}
+              </span>
+              <span className="text-[11px] text-[#98A2B3] hidden sm:inline">
+                {hasBelowMarketDeals
+                  ? 'Tokenized stocks & gold currently below live market price'
+                  : 'Tightest live Solana prices vs US markets'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {topDeals.map((deal) => {
+              const discPct = Math.abs(deal.spreadBps / 100);
+              const badgeText =
+                deal.spreadBps < -5
+                  ? `${discPct >= 1 ? discPct.toFixed(1) : discPct.toFixed(2)}% below market`
+                  : 'Fair Price';
+              return (
+                <button
+                  key={`deal_${deal.id}`}
+                  type="button"
+                  onClick={() =>
+                    (onBuyDeal ?? onSelectAsset)(deal.id, deal.bestIssuer.mint)
+                  }
+                  className="surface-tile rounded-xl px-3 py-2.5 text-left cursor-pointer flex items-center justify-between gap-2 group"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <TokenAvatar src={deal.logoUrl} symbol={deal.displaySymbol} size={26} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13px] font-bold text-[#F4F6FA]">
+                          {deal.displaySymbol}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold status-pill-pass whitespace-nowrap">
+                          {badgeText}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono-num text-[#98A2B3] truncate mt-0.5">
+                        {fmtPrice(deal.bestIssuer.priceUsd)}
+                        {deal.referencePriceUsd > 0 && (
+                          <span className="text-[#636E80] ml-1.5">
+                            vs {fmtPrice(deal.referencePriceUsd)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#22C55E] shrink-0 group-hover:translate-x-0.5 transition-transform">
+                    <span>Buy</span>
+                    <ArrowRight size={11} weight="bold" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Band 3: Sticky Category Tabs + Sort & View Controls */}
       <div className="px-4 sm:px-6 py-2 sm:py-0 hairline-b bg-[#090B0E]/95 backdrop-blur-md sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 shrink-0">

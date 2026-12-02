@@ -30,6 +30,7 @@ interface MobileTradeDockProps {
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
   onSwapSuccess?: () => void;
+  onRecordSaving?: (entry: { txSig: string; symbol: string; savedUsd: number }) => void;
 }
 
 export function MobileTradeDock({
@@ -51,6 +52,7 @@ export function MobileTradeDock({
   onChangeSettings,
   onOpenBlink,
   onSwapSuccess,
+  onRecordSaving,
 }: MobileTradeDockProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -175,6 +177,7 @@ export function MobileTradeDock({
                 onOpenMobileParity={() => setDrawerOpen(false)}
                 mobileButtonLabel="View Chart"
                 onSwapSuccess={onSwapSuccess}
+                onRecordSaving={onRecordSaving}
               />
             </div>
           </div>

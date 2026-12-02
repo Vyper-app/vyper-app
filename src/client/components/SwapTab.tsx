@@ -54,6 +54,7 @@ interface SwapTabProps {
   onOpenMobileParity?: () => void;
   mobileButtonLabel?: string;
   onSwapSuccess?: () => void;
+  onRecordSaving?: (entry: { txSig: string; symbol: string; savedUsd: number }) => void;
 }
 
 function formatInputNum(value: number, maxDecimals = 4): string {
@@ -84,6 +85,7 @@ export function SwapTab({
   onOpenMobileParity,
   mobileButtonLabel = 'View Chart',
   onSwapSuccess,
+  onRecordSaving,
 }: SwapTabProps) {
   const { connection } = useConnection();
   const { publicKey, connected, sendTransaction } = useWallet();
@@ -108,18 +110,24 @@ export function SwapTab({
   const effectivePayCurrency: PayCurrency = isTargetSol ? 'USDC' : payCurrency;
   const safeSolPrice = solPriceUsd > 0 ? solPriceUsd : 150;
 
-  const bestIssuer = detail?.asset.bestIssuer ?? null;
+  const selectedSummary =
+    rwaMarkets.find((m) => m.id === selectedAssetId || m.bestIssuer.mint === selectedMint) ??
+    cryptoMarkets.find((m) => m.id === selectedAssetId || m.bestIssuer.mint === selectedMint) ??
+    null;
+
+  const activeAsset = detail?.asset ?? selectedSummary;
+  const bestIssuer = activeAsset?.bestIssuer ?? null;
   const activeIssuer =
-    detail?.asset.issuers.find((i) => i.mint === selectedMint) ?? bestIssuer;
+    activeAsset?.issuers.find((i) => i.mint === selectedMint) ?? bestIssuer;
   const isBestSelected = !bestIssuer || bestIssuer.mint === selectedMint;
-  const isMultiIssuerRwa = Boolean(detail && detail.asset.kind === 'rwa' && detail.asset.issuers.length > 1);
+  const isMultiIssuerRwa = Boolean(activeAsset && activeAsset.kind === 'rwa' && activeAsset.issuers.length > 1);
   const actionVerb = direction === 'buy' ? 'Buy' : 'Sell';
-  const displaySymbol = detail?.asset.displaySymbol ?? activeIssuer?.symbol ?? 'TOKEN';
-  const displayLogo = detail?.asset.logoUrl ?? activeIssuer?.logoUrl ?? null;
+  const displaySymbol = activeAsset?.displaySymbol ?? activeIssuer?.symbol ?? 'TOKEN';
+  const displayLogo = activeAsset?.logoUrl ?? activeIssuer?.logoUrl ?? null;
   const spotPriceUsd =
     detail?.selectedPool?.priceUsd ??
     activeIssuer?.priceUsd ??
-    detail?.asset.referencePriceUsd ??
+    activeAsset?.referencePriceUsd ??
     0;
 
   const computePayFromUsd = (usd: number): string => {
@@ -310,6 +318,45 @@ export function SwapTab({
       ? quote.effectivePriceUsd
       : spotPriceUsd;
 
+  const altLiquidIssuers = (detail?.asset.issuers ?? []).filter(
+    (iss) =>
+      iss.mint !== activeIssuer?.mint &&
+      iss.liquidityUsd >= 25000 &&
+      iss.priceUsd > 0 &&
+      activeIssuer &&
+      activeIssuer.priceUsd > 0 &&
+      iss.priceUsd >= activeIssuer.priceUsd * 0.85 &&
+      iss.priceUsd <= activeIssuer.priceUsd * 1.15,
+  );
+  let wrapperSaveUsd = 0;
+  if (activeIssuer && activeIssuer.priceUsd > 0 && altLiquidIssuers.length > 0) {
+    if (direction === 'buy') {
+      const runnerUpPrice = Math.min(...altLiquidIssuers.map((i) => i.priceUsd));
+      if (runnerUpPrice > activeIssuer.priceUsd) {
+        wrapperSaveUsd = payUsdValue * ((runnerUpPrice - activeIssuer.priceUsd) / runnerUpPrice);
+      }
+    } else {
+      const runnerUpPrice = Math.max(...altLiquidIssuers.map((i) => i.priceUsd));
+      if (activeIssuer.priceUsd > runnerUpPrice) {
+        wrapperSaveUsd =
+          payUsdValue * ((activeIssuer.priceUsd - runnerUpPrice) / activeIssuer.priceUsd);
+      }
+    }
+  }
+  const marketDiscountUsd =
+    detail?.asset.kind === 'rwa' && direction === 'buy' && activeSpread < -10
+      ? payUsdValue * (Math.abs(activeSpread) / 10000)
+      : 0;
+  const bestSavingUsd = Math.max(wrapperSaveUsd, marketDiscountUsd);
+  const savingsBadgeText =
+    wrapperSaveUsd >= 0.5
+      ? `Best price · Saves ${fmtUsd(wrapperSaveUsd)}`
+      : marketDiscountUsd >= 0.5
+        ? `Below market · Saves ${fmtUsd(marketDiscountUsd)}`
+        : isMultiIssuerRwa && isBestSelected
+          ? 'Best price'
+          : null;
+
   const handleSwap = async (override = false) => {
     setTxFeedback(null);
     if (!connected || !publicKey) {
@@ -361,6 +408,13 @@ export function SwapTab({
           text: 'Swap confirmed',
           sig: signature,
         });
+        if (bestSavingUsd >= 0.5) {
+          onRecordSaving?.({
+            txSig: signature,
+            symbol: displaySymbol,
+            savedUsd: bestSavingUsd,
+          });
+        }
       }
       walletBalances.refresh();
       onSwapSuccess?.();
@@ -580,15 +634,15 @@ export function SwapTab({
 
       {/* Section 2: Clean Rate, Protection Status & Simple Tolerance Selector */}
       <div className="px-3.5 py-3 hairline-b space-y-2.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-[#636E80]">Rate</span>
-          <div className="flex items-center gap-1.5">
-            {isMultiIssuerRwa && isBestSelected && (
-              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold status-pill-pass">
-                Best price
+        <div className="flex items-center justify-between text-[11px] gap-2">
+          <span className="text-[#636E80] shrink-0">Rate</span>
+          <div className="flex items-center gap-1.5 min-w-0 justify-end">
+            {savingsBadgeText && (
+              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold status-pill-pass whitespace-nowrap shrink-0">
+                {savingsBadgeText}
               </span>
             )}
-            <span className="font-mono-num text-[#D0D7E2]">
+            <span className="font-mono-num text-[#D0D7E2] truncate">
               1 {displaySymbol} ≈ {fmtPrice(unitRateUsd)}
             </span>
           </div>

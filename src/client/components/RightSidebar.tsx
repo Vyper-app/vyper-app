@@ -29,6 +29,7 @@ interface RightSidebarProps {
   onChangeSettings: (next: GuardrailSettings) => void;
   onOpenBlink: (actionPath: string) => void;
   onSwapSuccess?: () => void;
+  onRecordSaving?: (entry: { txSig: string; symbol: string; savedUsd: number }) => void;
 }
 
 export function RightSidebar({
@@ -52,6 +53,7 @@ export function RightSidebar({
   onChangeSettings,
   onOpenBlink,
   onSwapSuccess,
+  onRecordSaving,
 }: RightSidebarProps) {
   if (collapsed) {
     return (
@@ -111,6 +113,7 @@ export function RightSidebar({
           onChangeSettings={onChangeSettings}
           onOpenBlink={onOpenBlink}
           onSwapSuccess={onSwapSuccess}
+          onRecordSaving={onRecordSaving}
         />
       </div>
     </aside>

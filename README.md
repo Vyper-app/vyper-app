@@ -9,14 +9,14 @@ Built with React 19, Vite, Tailwind CSS v4, CoinGecko Pro API, Jupiter Swap API,
 ## Core Experience
 
 1. **Markets Screener (`Explore`)**
-   Multi-layout market screener (`Grid`, `Compact Grid`, and `Table` views) covering Solana tokenized stocks, ETFs, gold (`xStocks`, `Ondo`, `Backpack`, `Tether Gold`, `Paxos`), and trending Solana tokens with a persistent **Watchlist** tab and instant search (`⌘K`).
+   Multi-layout market screener (`Grid`, `Compact Grid`, and `Table` views) covering Solana tokenized stocks, ETFs, gold (`xStocks`, `Ondo`, `Backpack`, `Tether Gold`, `Paxos`), and trending Solana tokens with a **Top Deals** discount strip, persistent **Watchlist** tab, and natural-language quick trade in `⌘K` (e.g., `buy 1 sol nvda`, `sell 2 nvda`, `deals`).
 
 2. **Trade & Multi-Timeframe Chart (`Trade`)**
-   - **Candlestick & Line Chart**: Interactive `15m`, `1H`, `4H`, and `1D` OHLCV candlestick + volume chart (`Candles` / `Line` toggle) with a live market reference line on tokenized equities/gold.
-   - **Auto-Routed Best Price & SOL/USDC Payments**: Automatically selects the best Solana route behind the scenes, supports paying or settling in **USDC** or **SOL**, displays real wallet balances with `25%` / `50%` / `Max` quick-fill buttons, and enforces quiet price-protection checks before signing via Phantom or Solflare.
+   - **Candlestick & Line Chart**: Interactive `15m`, `1H`, `4H`, and `1D` OHLCV candlestick + volume chart (`Candles` / `Line` toggle) with a live market reference line on tokenized equities/gold, live US Open / Close market countdown, and target **Price Alerts** (`Drops Below`, `Rises Above`, or `Below Market Price`).
+   - **Auto-Routed Best Price, Savings Badge & SOL/USDC Payments**: Automatically selects the best Solana route behind the scenes with a live **Best price · Saves \$X** badge, supports paying or settling in **USDC** or **SOL**, displays real wallet balances with `25%` / `50%` / `Max` quick-fill buttons, and enforces quiet price-protection checks before signing via Phantom or Solflare.
 
 3. **Wallet Holdings & Activity (`Wallet`)**
-   Displays live Solana balances, PnL metrics, **Holdings**, and a clean **Activity** feed of recent swaps (`Good Price` / `High Slippage`, Solscan links), plus 1-click **Follow / Following** for any trader profile.
+   Displays live Solana balances, PnL metrics, **Saved with Vyper** savings tracking, **Holdings**, and a clean **Activity** feed of recent swaps (`Good Price` / `High Slippage`, Solscan links), plus 1-click **Follow / Following** for any trader profile.
 
 4. **Verified Live Callouts & Solana Blinks (`Live Callouts`)**
    Live rail combining onchain Solana whale swaps with Ed25519 wallet-signed trader callouts validated server-side against CoinGecko Solana balances and trades (`>= $10`), with a **Following** filter, 1-click **Copy Buy/Sell**, and shareable **Solana Actions / Blinks** (`/actions.json`, `/api/actions/guarded-swap`).

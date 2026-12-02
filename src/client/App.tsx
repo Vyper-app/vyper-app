@@ -26,10 +26,12 @@ import {
   fetchWalletPortfolio,
 } from './lib/api';
 import { useFollowedTraders } from './lib/useFollowedTraders';
+import { usePriceAlerts } from './lib/usePriceAlerts';
+import { useSavings } from './lib/useSavings';
 import { useWalletBalances } from './lib/useWalletBalances';
 import { useWatchlist } from './lib/useWatchlist';
 import { BlinkModal } from './components/BlinkModal';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { CommandPaletteModal, type QuickTradeAction } from './components/CommandPaletteModal';
 import { FeedSidebar } from './components/FeedSidebar';
 import { FooterBar } from './components/FooterBar';
 import { Header } from './components/Header';
@@ -111,6 +113,14 @@ function VyperWorkspace() {
   const connectedPortfolio =
     connectedAddress && portfolio?.address === connectedAddress ? portfolio : null;
   const walletBalances = useWalletBalances(selectedMint, connectedPortfolio);
+  const {
+    addAlert,
+    removeAlert,
+    getAlertsForAsset,
+    triggeredToast,
+    dismissToast,
+  } = usePriceAlerts(rwaMarkets, detail);
+  const { totalSavedUsd, recordSaving } = useSavings();
 
   const refreshCallouts = useCallback(async () => {
     setCalloutsLoading(true);
@@ -161,6 +171,11 @@ function VyperWorkspace() {
 
   useEffect(() => {
     setChartOhlcv(null);
+    setDetail((prev) =>
+      prev && prev.asset.id !== selectedAssetId && prev.selectedMint !== selectedMint
+        ? null
+        : prev,
+    );
   }, [selectedAssetId, selectedMint]);
 
   useEffect(() => {
@@ -297,6 +312,26 @@ function VyperWorkspace() {
     setActiveView('wallet');
   };
 
+  const handleBuyDeal = (assetId: string, mint: string) => {
+    manualWrapperOverrideRef.current = false;
+    setSelectedAssetId(assetId);
+    setSelectedMint(mint);
+    setSwapDirection('buy');
+    setRightCollapsed(false);
+    setActiveView('terminal');
+  };
+
+  const handleQuickTradeCommand = (cmd: QuickTradeAction) => {
+    manualWrapperOverrideRef.current = false;
+    setSelectedAssetId(cmd.asset.id);
+    setSelectedMint(cmd.asset.bestIssuer.mint);
+    setSwapDirection(cmd.direction);
+    setPayCurrency(cmd.payCurrency);
+    setClipUsd(cmd.clipUsd);
+    setRightCollapsed(false);
+    setActiveView('terminal');
+  };
+
   const handleToggleFeed = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 1280) {
       setActiveView((prev) => (prev === 'feed' ? 'explore' : 'feed'));
@@ -372,6 +407,7 @@ function VyperWorkspace() {
                 isWatched={isWatched}
                 onToggleWatch={toggleWatch}
                 onSelectAsset={(assetId, mint) => openAssetTerminal(assetId, mint, false)}
+                onBuyDeal={handleBuyDeal}
                 onOpenSearch={() => setCommandPaletteOpen(true)}
               />
             )}
@@ -390,6 +426,9 @@ function VyperWorkspace() {
                 chartLoading={chartLoading}
                 isWatched={isWatched}
                 onToggleWatch={toggleWatch}
+                assetAlerts={getAlertsForAsset(selectedAssetId)}
+                onAddAlert={addAlert}
+                onRemoveAlert={removeAlert}
                 onChangeTimeframe={(tf) => void handleChangeTimeframe(tf)}
                 onSelectAsset={openAssetTerminal}
                 onBackExplore={() => setActiveView('explore')}
@@ -405,6 +444,7 @@ function VyperWorkspace() {
                 audit={audit}
                 auditLoading={auditLoading}
                 selectedMint={selectedMint}
+                savedWithVyperUsd={totalSavedUsd}
                 isFollowing={isFollowing(activeAddress)}
                 onToggleFollow={() => toggleFollow(activeAddress)}
                 onSelectHolding={handleSelectHolding}
@@ -460,6 +500,7 @@ function VyperWorkspace() {
               onChangeSettings={setSettings}
               onOpenBlink={(url) => setBlinkModalUrl(url)}
               onSwapSuccess={() => setWalletRefreshNonce((n) => n + 1)}
+              onRecordSaving={recordSaving}
             />
           )}
         </div>
@@ -504,7 +545,43 @@ function VyperWorkspace() {
           onChangeSettings={setSettings}
           onOpenBlink={(url) => setBlinkModalUrl(url)}
           onSwapSuccess={() => setWalletRefreshNonce((n) => n + 1)}
+          onRecordSaving={recordSaving}
         />
+      )}
+
+      {/* Price Alert Toast Banner */}
+      {triggeredToast && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-10 right-4 z-50 max-w-xs rounded-2xl shade-modal px-4 py-3 border border-[#3B82F6]/35 flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <div className="text-[12px] font-bold text-[#F4F6FA]">
+              {triggeredToast.symbol} Alert
+            </div>
+            <div className="text-[11px] text-[#98A2B3] truncate">{triggeredToast.message}</div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                openAssetTerminal(triggeredToast.assetId, triggeredToast.mint, false);
+                dismissToast();
+              }}
+              className="h-7 px-2.5 rounded-lg shade-btn-blue text-white text-[11px] font-semibold cursor-pointer"
+            >
+              Trade
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss alert"
+              onClick={dismissToast}
+              className="text-[#636E80] hover:text-[#F4F6FA] text-[12px] px-1 cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Global Search / Wallet Inspector Palette */}
@@ -512,8 +589,10 @@ function VyperWorkspace() {
         open={commandPaletteOpen}
         rwaMarkets={rwaMarkets}
         cryptoMarkets={cryptoMarkets}
+        solPriceUsd={solPriceUsd}
         onClose={() => setCommandPaletteOpen(false)}
         onSelectAsset={(assetId, mint) => openAssetTerminal(assetId, mint, false)}
+        onQuickTradeCommand={handleQuickTradeCommand}
         onSelectWallet={(addr) => {
           setActiveAddress(addr);
           setActiveLabel('Custom Wallet');
